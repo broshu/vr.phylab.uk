@@ -71,7 +71,7 @@ export function startCase(root, { rec } = {}) {
     <div class="v3-stage"><p class="v3-flash" hidden></p></div>
     <div class="v3-bar">
       <p class="v3-hint">Case ${seed}. A preview of the courtyard: drag to turn it, scroll to zoom. In a headset you walk around in it.</p>
-      <div class="v3-tools"><button type="button" class="btn ghost v3-view">Reset view</button></div>
+      <div class="v3-tools"><button type="button" class="btn ghost v3-open">Play the opening</button> <button type="button" class="btn ghost v3-view">Reset view</button></div>
     </div>`;
   const stage = root.querySelector(".v3-stage"), note = root.querySelector(".v3-note"), flashEl = root.querySelector(".v3-flash");
   function flash(msg) { flashEl.textContent = msg; flashEl.hidden = false; clearTimeout(flash.t); flash.t = setTimeout(() => { flashEl.hidden = true; }, 2500); }
@@ -157,6 +157,7 @@ export function startCase(root, { rec } = {}) {
     renderer.shadowMap.needsUpdate = true;
     if (qs.has("answer")) answerBoard();
     readyVR();
+    if (!qs.has("answer") && !qs.has("debugcase")) setTimeout(() => { if (!renderer.xr.isPresenting) startOpening(); }, 600);
   }
 
   /**
@@ -898,6 +899,87 @@ export function startCase(root, { rec } = {}) {
     else if (Math.abs(st) < 0.3) radio.stickReady = true;
   }
 
+  // ---------- the opening: a 3D shot of the scene, about 11 seconds, before anything else ----------
+  // It starts on the broken pot, rises past the tree where the branch broke, and pulls back to the balconies with pots,
+  // while control says what happened and asks which floor it fell from. In VR it plays on a screen in front of you
+  // (moving your whole view would make many people feel sick); in the preview it plays on the main view.
+  const cine = { on: false, t: 0, T: 11.5, mode: "", cam: new THREE.PerspectiveCamera(50, 16 / 9, 0.05, 400), rt: null, screen: null, keys: null, cues: [], onEnd: null, frame: 0 };
+  function cineKeys() {
+    const L = S.landing, Bk = S.breakAt, mid = new THREE.Vector3(0, C.H * 0.55, 0.6);
+    const v = (x, y, z) => new THREE.Vector3(x, y, z);
+    return [
+      { t: 0.0, p: v(L.x + 1.0, 0.75, L.z + 1.35), l: v(L.x, 0.05, L.z + 0.35) },
+      { t: 3.6, p: v(L.x - 1.0, 0.95, L.z + 1.55), l: v(L.x, 0.05, L.z + 0.4) },
+      { t: 5.6, p: v(Bk.x - 1.5, Bk.y - 0.35, Bk.z + 1.6), l: Bk.clone() },
+      { t: 6.5, p: v(Bk.x - 1.65, Bk.y - 0.2, Bk.z + 1.75), l: Bk.clone() },
+      { t: 9.2, p: v(-5.2, 6.8, 20.5), l: mid },
+      { t: 11.5, p: v(-5.8, 7.2, 21.6), l: mid.clone().add(v(0, 0.3, 0)) },
+    ];
+  }
+  const smooth = (x) => x * x * (3 - 2 * x);
+  const cineTmp = new THREE.Vector3();
+  function cineAt(t, cam) {
+    const K = cine.keys; let i = 0;
+    while (i < K.length - 2 && t > K[i + 1].t) i++;
+    const a = K[i], b = K[i + 1], f = smooth(Math.min(1, Math.max(0, (t - a.t) / (b.t - a.t))));
+    cam.position.lerpVectors(a.p, b.p, f); cineTmp.lerpVectors(a.l, b.l, f); cam.lookAt(cineTmp);
+    return cineTmp;
+  }
+  function startOpening(onEnd) {
+    if (!S) return;
+    cine.keys = cineKeys(); cine.t = 0; cine.on = true; cine.onEnd = onEnd || null;
+    cine.cues = [[0.3, "o1"], [4.2, "o2"], [6.6, "o3"], [9.2, "o4"]];
+    cine.mode = renderer.xr.isPresenting ? "vr" : "preview";
+    log("opening", { mode: cine.mode });
+    if (cine.mode === "vr") {
+      if (!cine.rt) {
+        cine.rt = new THREE.WebGLRenderTarget(960, 540, { samples: 2 }); cine.rt.texture.colorSpace = THREE.SRGBColorSpace;
+        const g = new THREE.Group();
+        const frame = new THREE.Mesh(new THREE.PlaneGeometry(1.68, 0.98), new THREE.MeshBasicMaterial({ color: 0x0b0c0d }));
+        const pic = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.9), new THREE.MeshBasicMaterial({ map: cine.rt.texture, toneMapped: false }));
+        pic.position.z = 0.002; g.add(frame, pic); g.visible = false; scene.add(g); cine.screen = g;
+      }
+      // a screen in front of you, at eye height, where you look now
+      camera.getWorldPosition(eye); camera.getWorldDirection(look); look.y = 0; look.normalize();
+      cine.screen.position.copy(eye).addScaledVector(look, 2.1); cine.screen.lookAt(eye.x, cine.screen.position.y, eye.z);
+      cine.screen.visible = true; cine.screen.scale.setScalar(0.01);
+      play("fx_squelch", null, 0.5);
+    } else {
+      controls.enabled = false;
+    }
+  }
+  function stopOpening() {
+    if (!cine.on) return;
+    cine.on = false;
+    if (cine.screen) cine.screen.visible = false;
+    if (cine.mode === "preview") { controls.enabled = true; controls.target.copy(cineAt(cine.T, camera)); controls.update(); flashEl.hidden = true; }
+    else play("fx_squelch", null, 0.4);
+    const f = cine.onEnd; cine.onEnd = null; if (f) f();
+  }
+  function stepOpening(dt) {
+    if (!cine.on) return;
+    cine.t += dt;
+    while (cine.cues.length && cine.t >= cine.cues[0][0]) {
+      const id = cine.cues.shift()[1];
+      play(id, null, 0.9);
+      if (cine.mode === "vr") showSub("Control (radio)", LINES[id] || "", 4);
+      else { flashEl.textContent = LINES[id] || ""; flashEl.hidden = false; }
+    }
+    if (cine.mode === "vr") {
+      const s = cine.screen.scale.x; cine.screen.scale.setScalar(Math.min(1, s + dt * 3) * (cine.t > cine.T - 0.4 ? Math.max(0.01, (cine.T - cine.t) / 0.4) : 1));
+      cineAt(Math.min(cine.t, cine.T), cine.cam);
+    } else cineAt(Math.min(cine.t, cine.T), camera);
+    if (cine.t >= cine.T) stopOpening();
+  }
+  /** In VR: draw the shot into the screen's picture (every second frame, to spare the headset). */
+  function renderOpening() {
+    if (!cine.on || cine.mode !== "vr" || (cine.frame++ & 1)) return;
+    const xrOn = renderer.xr.enabled;
+    renderer.xr.enabled = false; cine.screen.visible = false;
+    renderer.setRenderTarget(cine.rt); renderer.render(scene, cine.cam); renderer.setRenderTarget(null);
+    renderer.xr.enabled = xrOn; cine.screen.visible = true;
+  }
+
   // ---------- the tutorial: control checks your kit over the radio before giving you the case ----------
   const tut = { phase: "off", i: -1, ev: {}, lookT: 0, t: 0, labels: [] };
   const STEPS = [
@@ -911,7 +993,8 @@ export function startCase(root, { rec } = {}) {
   ];
   function startTutorial() {
     if (qs.has("skip")) { briefing(); return; }
-    tut.phase = "tutorial"; tut.i = -1; nextStep();
+    tut.phase = "opening";
+    startOpening(() => { tut.seenOpening = true; tut.phase = "tutorial"; tut.i = -1; nextStep(); });
   }
   function nextStep() {
     tut.i++; tut.ev = {}; tut.lookT = 0; tut.t = 0; setLabels(null);
@@ -922,6 +1005,10 @@ export function startCase(root, { rec } = {}) {
     tut.speaking = true; speakQ.then(() => { tut.speaking = false; });
   }
   function stepTutorial(dt) {
+    if (tut.phase === "opening") {
+      if (bothGrips(dt)) { stopOpening(); }
+      return;
+    }
     if (tut.phase !== "tutorial") return;
     // both grips held for over a second: skip it
     if (ctrls.filter((c) => c.userData.source).length === 2 && ctrls.every((c) => !c.userData.source || c.userData.squeezing)) {
@@ -935,7 +1022,14 @@ export function startCase(root, { rec } = {}) {
     setLabels(null); tut.phase = "brief";
     log("tutorial", { step: "brief" });
     tut.phase = "case";                 // the floor can be reported from now on
-    speak(["c_brief1", "c_brief2", "c_brief3", "c_repeat_hint"]);
+    speak([...(tut.seenOpening ? [] : ["c_brief1"]), "c_brief2", "c_brief3", "c_repeat_hint"]);
+  }
+  function bothGrips(dt) {
+    if (ctrls.filter((c) => c.userData.source).length === 2 && ctrls.every((c) => !c.userData.source || c.userData.squeezing)) {
+      radio.bothT = (radio.bothT || 0) + dt;
+      if (radio.bothT > 1.2) { radio.bothT = 0; return true; }
+    } else radio.bothT = 0;
+    return false;
   }
   function setLabels(lb) {
     for (const s of tut.labels) s.parent && s.parent.remove(s);
@@ -1207,7 +1301,7 @@ export function startCase(root, { rec } = {}) {
     if (S) { radio.obj.visible = true; if (tut.phase === "off") setTimeout(startTutorial, 1500); }
   });
   renderer.xr.addEventListener("sessionend", () => {
-    if (S) { goTo(1); radio.obj.visible = false; S.subMesh.visible = false; hush(); setLabels(null); if (tut.phase !== "case") tut.phase = "off"; radio.held = null; }
+    if (S) { stopOpening(); goTo(1); radio.obj.visible = false; S.subMesh.visible = false; hush(); setLabels(null); if (tut.phase !== "case") { tut.phase = "off"; tut.seenOpening = false; } radio.held = null; }
     rig.position.set(0, 0, 0); rig.rotation.set(0, 0, 0); comfort = 0;
     controls.enabled = true; resetView(); log("exit"); offer();
   });
@@ -1219,17 +1313,19 @@ export function startCase(root, { rec } = {}) {
     renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
   }
   new ResizeObserver(resize).observe(stage); resize();
-  root.querySelector(".v3-view").addEventListener("click", resetView);
+  root.querySelector(".v3-view").addEventListener("click", () => { stopOpening(); resetView(); });
+  root.querySelector(".v3-open").addEventListener("click", () => { if (!renderer.xr.isPresenting) { listener.context.resume(); startOpening(); } });
   const clock = new THREE.Clock();
   renderer.setAnimationLoop(() => {
     const dt = Math.min(clock.getDelta(), 0.05), xr = renderer.xr.isPresenting;
     if (S) stepLift(dt);
     if (xr && S) { locomotion(dt); renderer.xr.updateCamera(camera); placeVignette(); updateTools(); updatePush(dt); placeRadio(dt); radioStick(dt); stepTutorial(dt); }
-    else if (!xr) controls.update();
+    else if (!xr && controls.enabled) controls.update();
     if (S) stepPush(dt);
+    if (S) { stepOpening(dt); renderOpening(); }
     renderer.render(scene, camera);
   });
 
   // for checking: /case/?debugcase exposes the scene in the console
-  if (qs.has("debugcase")) window.cs = { C, scene, camera, controls, renderer, rig, goTo: (n) => goTo(n), push: (v) => launch(v, "debug"), lift: (n) => callLift(n), sub: (t) => { S.subMesh.visible = true; showSub("Control (radio)", t); }, charge: (t) => { push.charge = { c: ctrls[0], t }; updatePush(0); }, get S() { return S; } };
+  if (qs.has("debugcase")) window.cs = { C, scene, camera, controls, renderer, rig, goTo: (n) => goTo(n), push: (v) => launch(v, "debug"), lift: (n) => callLift(n), sub: (t) => { S.subMesh.visible = true; showSub("Control (radio)", t); }, opening: () => startOpening(), cineAt: (t) => { cine.keys = cineKeys(); cineAt(t, camera); }, charge: (t) => { push.charge = { c: ctrls[0], t }; updatePush(0); }, get S() { return S; } };
 }
