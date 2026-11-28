@@ -10,10 +10,9 @@
 // Tools: a laser rangefinder in the right hand, a tape measure in the left, a radio on the chest (grip: lift it to talk).
 // Control speaks over the radio: first a short check of the controls (walk to a cone, turn, jump, measure the car and a
 // bench, answer on the radio), then the case; at the end you report the floor on the radio. The intercom beside the
-// door calls the flats of the middle column (recorded voices). Through the glass doors is the lobby and the lift: walk
-// in, press a floor on the panel by the door, the doors close, the car rides up, the doors open into the hall of that
-// flat, and its balcony door is open. The lift (at the door of the building)
-// takes you up to any balcony of that column. There the pot on the rail is the check: point at it and hold the trigger
+// door calls the flats of the middle column (recorded voices). The lift is right behind the wall of the middle column,
+// with steel doors onto the courtyard below and onto each balcony above: walk in, press a floor on the panel beside the
+// door, the doors close, the car rides up (you in it), and the doors open onto that floor's balcony. There the pot on the rail is the check: point at it and hold the trigger
 // to push harder and harder (the speed shows above it), let go to push it off; or push it off with the controller itself.
 // Each visit is a new case (floor height, rail height, floor, speed and branch all change); its number is on the
 // boards, and /case/?case=1234 opens that case again. /case/?case=1234&answer shows the answer (in the preview only).
@@ -34,9 +33,8 @@ const LEDGE = 0.2;                   // the flat top of the balcony rail, where 
 const EDGE = DEPTH + 0.05;           // the outer edge of that ledge: where a pushed pot leaves it, right above the wet line
 const YARD = { x0: -13, x1: 13, z0: 0.35, z1: 21 };
 const START = { x: -2.6, z: 13.5 };
-const DOOR_W = 1.2, DOOR_H = 2.2;    // the doorway in the middle column, on every floor
-const ROOM_D = 1.9;                  // the room behind it, between the doorway and the lift
-const CAR = { x: 0.65, z0: -3.4, z1: -1.95, h: 2.3, door: 0.45 };   // the lift car: half-width, back, front, height, half the door
+const DOOR_W = 0.9, DOOR_H = 2.1;    // the lift's doorway in the wall of the middle column, on every floor
+const CAR = { x: 0.65, z0: -1.45, z1: -0.08, h: 2.3, door: 0.45 };  // the lift car, right behind the wall: half-width, back, front, height, half the door
 const MOVE_SPEED = 1.5, SNAP = Math.PI / 6;
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -154,7 +152,7 @@ export function startCase(root, { rec } = {}) {
     theTree();
     props();
     tools();
-    buildRoom(); buildCar(); intercom(); buildRadio(); tutorialProps(); pushTest();
+    buildCar(); intercom(); buildRadio(); tutorialProps(); pushTest();
     goTo(1);
     renderer.shadowMap.needsUpdate = true;
     if (qs.has("answer")) answerBoard();
@@ -221,7 +219,7 @@ export function startCase(root, { rec } = {}) {
       }
     }
     for (let n = 2; n <= floors; n++) for (const cx of cols) {
-      if (main && cx === 0) continue;   // the middle column's doors open: built in columnDoors()
+      if (main && cx === 0) continue;   // the middle column has the lift's doors instead: built in columnDoors()
       const y0 = (n - 1) * h + 0.15;
       put(frame, gi, cx, y0 + 1.1, 0.01, 2.5, 2.25, 1); put(glass, gi, cx, y0 + 1.1, 0.03, 2.38, 2.13, 1); gi++;
     }
@@ -253,8 +251,7 @@ export function startCase(root, { rec } = {}) {
     for (const o of [slab, ledgeF, ledgeS, bars]) { o.castShadow = true; o.receiveShadow = true; B.add(o); if (main && o !== bars) mark(o); }
     for (const o of [frame, glass]) o.receiveShadow = true;
     if (main) {
-      columnDoors(B, floors, h, glassM, frameM);
-      const step = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.06, 0.6), plain(0x9a958b)); step.position.set(0, 0.03, 0.3); step.receiveShadow = true; B.add(step);
+      columnDoors(B, floors, h);
     }
     // the dark line where rain drips off each balcony ledge (the clue for where to measure from)
     if (main) for (const cx of cols) {
@@ -612,53 +609,37 @@ export function startCase(root, { rec } = {}) {
   let where = 0;                 // 0: on the ground floor; n ≥ 2: on floor n (its room, the lift, or its balcony)
   const B_ = {};
   const levelY = (n) => (n - 1) * C.h;
-  /** Sliding glass doors in the doorway of the middle column on every floor: fixed panes at the sides, two that slide. */
-  function columnDoors(B, floors, h, glassM, frameM) {
+  /**
+   * The lift's doors in the wall of the middle column on every floor (onto the courtyard below, onto the balcony above):
+   * a steel frame, two steel doors that slide apart behind the wall, and above them the floor the car is at.
+   */
+  function columnDoors(B, floors, h) {
     S.colDoors = [];
-    const gm = glassM.clone(); gm.color.setHex(0x9aa6ad); gm.roughness = 0.18; gm.envMapIntensity = 0.55;
+    const steel = new THREE.MeshStandardMaterial({ color: 0xaeb3b8, metalness: 0.9, roughness: 0.28 });
+    const frame = new THREE.MeshStandardMaterial({ color: 0x8f959b, metalness: 0.85, roughness: 0.35 });
+    S.landSign = screenTex(256, 128);
+    const signM = new THREE.MeshBasicMaterial({ map: S.landSign.t });
     for (let n = 1; n <= floors; n++) {
       const g = new THREE.Group(); g.position.set(0, (n - 1) * h, 0); B.add(g);
-      const bar = (w, hh, x, y, z = 0.02) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, hh, 0.06), frameM); m.position.set(x, y, z); g.add(m); };
-      bar(2.46, 0.07, 0, DOOR_H + 0.035); bar(0.06, DOOR_H, -1.2, DOOR_H / 2); bar(0.06, DOOR_H, 1.2, DOOR_H / 2);
-      bar(0.05, DOOR_H, -DOOR_W / 2 - 0.02, DOOR_H / 2); bar(0.05, DOOR_H, DOOR_W / 2 + 0.02, DOOR_H / 2);
-      for (const sx of [-1, 1]) { const f = new THREE.Mesh(new THREE.BoxGeometry(0.56, DOOR_H - 0.04, 0.02), gm); f.position.set(sx * 0.9, DOOR_H / 2, 0.025); g.add(f); }
+      const bar = (w, hh, x, y) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, hh, 0.05), frame); m.position.set(x, y, 0.02); g.add(m); mark(m); };
+      bar(0.07, DOOR_H + 0.07, -DOOR_W / 2 - 0.035, (DOOR_H + 0.07) / 2); bar(0.07, DOOR_H + 0.07, DOOR_W / 2 + 0.035, (DOOR_H + 0.07) / 2);
+      bar(DOOR_W + 0.14, 0.07, 0, DOOR_H + 0.035);
+      for (const sx of [-1, 1]) { const j = new THREE.Mesh(new THREE.BoxGeometry(0.02, DOOR_H, 0.12), frame); j.position.set(sx * (DOOR_W / 2 + 0.01), DOOR_H / 2, -0.06); g.add(j); }
+      const head = new THREE.Mesh(new THREE.BoxGeometry(DOOR_W + 0.04, 0.02, 0.12), frame); head.position.set(0, DOOR_H + 0.01, -0.06); g.add(head);
+      const sill = new THREE.Mesh(new THREE.BoxGeometry(DOOR_W, 0.012, 0.2), frame); sill.position.set(0, 0.006, -0.04); g.add(sill);
+      const sign = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.1), signM); sign.position.set(0, DOOR_H + 0.16, 0.012); g.add(sign);
+      const callP = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.12, 0.015), frame); callP.position.set(DOOR_W / 2 + 0.17, 1.1, 0.008); g.add(callP);
+      const callB = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.01, 16), new THREE.MeshStandardMaterial({ color: 0xf4f4f4, emissive: 0x6a8a6a })); callB.rotation.x = Math.PI / 2; callB.position.set(DOOR_W / 2 + 0.17, 1.1, 0.018); g.add(callB);
       const leaves = [-1, 1].map((sx) => {
-        const l = new THREE.Group(), pane = new THREE.Mesh(new THREE.BoxGeometry(DOOR_W / 2, DOOR_H - 0.02, 0.025), gm), edge = new THREE.Mesh(new THREE.BoxGeometry(0.04, DOOR_H - 0.02, 0.035), frameM);
-        edge.position.x = -sx * (DOOR_W / 4 - 0.02); l.add(pane, edge); l.position.set(sx * DOOR_W / 4, DOOR_H / 2, -0.03); g.add(l); return { l, sx };
+        const l = new THREE.Mesh(new THREE.BoxGeometry(DOOR_W / 2, DOOR_H, 0.03), steel);
+        l.position.set(sx * DOOR_W / 4, DOOR_H / 2, -0.016); g.add(l); mark(l); return { l, sx };
       });
       S.colDoors[n] = { g, leaves, open: 0 };
     }
   }
   function setColumnDoor(n, f) {
     const d = S.colDoors[n]; if (!d) return; d.open = f;
-    for (const { l, sx } of d.leaves) l.position.x = sx * (DOOR_W / 4 + f * (DOOR_W / 2 - 0.04));
-  }
-  /** The room behind the doorway (the lobby on the ground floor, a hall in the flat above): it goes wherever you are. */
-  function buildRoom() {
-    const R_ = new THREE.Group(); scene.add(R_);
-    const wallM = tiled("beige_wall_001", 1, 1, { metalness: 0, color: 0xfaf6ee });
-    const floorM = tiled("concrete_floor_02", 2, 1.2, { metalness: 0, color: 0xc4b49c });
-    const ceilM = plain(0xf4f2ee, { roughness: 0.9, emissive: 0x6b675f });
-    const add = (geo, m, x, y, z, ry = 0, rx = 0) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.rotation.set(rx, ry, 0); o.receiveShadow = false;   /* the block's shadow would make it dark inside */ R_.add(o); measurable.push(o); return o; };
-    const H_ = 2.55, W_ = BW;
-    add(new THREE.PlaneGeometry(W_, ROOM_D), floorM, 0, 0.002, -ROOM_D / 2, 0, -Math.PI / 2);
-    add(new THREE.PlaneGeometry(W_, ROOM_D), ceilM, 0, H_, -ROOM_D / 2, 0, Math.PI / 2);
-    add(new THREE.PlaneGeometry(ROOM_D, H_), wallM, -W_ / 2, H_ / 2, -ROOM_D / 2, Math.PI / 2);
-    add(new THREE.PlaneGeometry(ROOM_D, H_), wallM, W_ / 2, H_ / 2, -ROOM_D / 2, -Math.PI / 2);
-    // the inside of the front wall round the doorway, and the back wall round the lift's opening
-    const strip = (x0, x1, y0, y1, z, ry) => add(new THREE.PlaneGeometry(x1 - x0, y1 - y0), wallM, (x0 + x1) / 2, (y0 + y1) / 2, z, ry);
-    strip(-W_ / 2, -DOOR_W / 2 - 0.05, 0, H_, -0.05, Math.PI); strip(DOOR_W / 2 + 0.05, W_ / 2, 0, H_, -0.05, Math.PI); strip(-DOOR_W / 2 - 0.05, DOOR_W / 2 + 0.05, DOOR_H + 0.07, H_, -0.05, Math.PI);
-    strip(-W_ / 2, -CAR.door - 0.05, 0, H_, -ROOM_D, 0); strip(CAR.door + 0.05, W_ / 2, 0, H_, -ROOM_D, 0); strip(-CAR.door - 0.05, CAR.door + 0.05, 2.15, H_, -ROOM_D, 0);
-    const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.03, 0.5), new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff3dd, emissiveIntensity: 1.2 }));
-    lamp.position.set(0, H_ - 0.02, -ROOM_D / 2); R_.add(lamp);
-    const skirt = plain(0x8a7d6c); for (const sx of [-1, 1]) { const k = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.1, ROOM_D), skirt); k.position.set(sx * (W_ / 2 - 0.01), 0.05, -ROOM_D / 2); R_.add(k); }
-    // a frame round the lift's opening, with the floor number above it
-    const fr = plain(0xa9adb1, { metalness: 0.7, roughness: 0.35 });
-    for (const sx of [-1, 1]) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.15, 0.05), fr); p.position.set(sx * (CAR.door + 0.04), 1.075, -ROOM_D + 0.02); R_.add(p); }
-    const lintel = new THREE.Mesh(new THREE.BoxGeometry(CAR.door * 2 + 0.16, 0.08, 0.05), fr); lintel.position.set(0, 2.19, -ROOM_D + 0.02); R_.add(lintel);
-    S.roomSign = screenTex(256, 128);
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.12), new THREE.MeshBasicMaterial({ map: S.roomSign.t })); sign.position.set(0, 2.36, -ROOM_D + 0.01); R_.add(sign);
-    S.room = R_;
+    for (const { l, sx } of d.leaves) l.position.x = sx * (DOOR_W / 4 + f * (DOOR_W / 2 - 0.01));
   }
   function drawFloorSign(s, n, arrow = "") {
     const { g, cv, t } = s;
@@ -673,7 +654,7 @@ export function startCase(root, { rec } = {}) {
     const doorM = new THREE.MeshStandardMaterial({ color: 0xa8adb2, metalness: 0.9, roughness: 0.25 });
     const add = (w, h, d, x, y, z, m = steel) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y, z); K.add(o); measurable.push(o); return o; };
     const zc = (CAR.z0 + CAR.z1) / 2, dz = CAR.z1 - CAR.z0;
-    add(CAR.x * 2, 0.04, dz, 0, -0.02, zc, plain(0x2e2f31, { roughness: 0.6 }));
+    add(CAR.x * 2, 0.04, dz, 0, -0.012, zc, plain(0x2e2f31, { roughness: 0.6 }));   // its floor a few millimetres above the ground
     add(CAR.x * 2, 0.04, dz, 0, CAR.h + 0.02, zc);
     add(CAR.x * 2, CAR.h, 0.04, 0, CAR.h / 2, CAR.z0 - 0.02);
     add(0.04, CAR.h, dz, -CAR.x - 0.02, CAR.h / 2, zc); add(0.04, CAR.h, dz, CAR.x + 0.02, CAR.h / 2, zc);
@@ -719,17 +700,18 @@ export function startCase(root, { rec } = {}) {
       if (lift.doors === 0) {
         lift.state = "moving"; lift.t = 0; lift.y0 = levelY(lift.level); lift.y1 = levelY(lift.target);
         lift.T = 1.5 + Math.abs(lift.y1 - lift.y0) / 3.2;
-        S.room.visible = false; clearPush(); for (const k in S.restPots) S.restPots[k].visible = true;
+        clearPush(); for (const k in S.restPots) S.restPots[k].visible = true;
         if (S.hum) { S.hum.setVolume(0.35); if (!S.hum.isPlaying && S.hum.buffer) S.hum.play(); }
       }
     } else if (lift.state === "moving") {
       lift.t += dt;
       const f = Math.min(1, lift.t / lift.T), y = lift.y0 + (lift.y1 - lift.y0) * ease(f);
       const dy = y - S.car.position.y; S.car.position.y = y; rig.position.y += dy;
-      const n = Math.round(y / C.h) + 1; drawFloorSign(S.carSign, n, lift.y1 > lift.y0 ? "▲" : "▼");
+      const n = Math.round(y / C.h) + 1, ar = lift.y1 > lift.y0 ? "▲" : "▼";
+      if (n !== lift.shown) { lift.shown = n; drawFloorSign(S.carSign, n, ar); drawFloorSign(S.landSign, n, ar); }
       if (f >= 1) {
         lift.level = lift.target; lift.target = 0; where = lift.level > 1 ? lift.level : 0;
-        S.room.position.y = y; S.room.visible = true; drawFloorSign(S.carSign, lift.level); drawFloorSign(S.roomSign, lift.level);
+        drawFloorSign(S.carSign, lift.level); drawFloorSign(S.landSign, lift.level); lift.shown = 0;
         if (where) newTestPot();
         if (S.hum && S.hum.isPlaying) S.hum.stop();
         play("fx_ding", S.car, 0.8);
@@ -746,8 +728,8 @@ export function startCase(root, { rec } = {}) {
   function goTo(n) {
     clearPush(); for (const k in S.restPots) S.restPots[k].visible = true;
     lift.level = n; lift.target = 0; lift.state = "idle"; lift.doors = 1; where = n > 1 ? n : 0;
-    const y = levelY(n); S.car.position.y = y; S.room.position.y = y; S.room.visible = true;
-    drawFloorSign(S.carSign, n); drawFloorSign(S.roomSign, n);
+    const y = levelY(n); S.car.position.y = y;
+    drawFloorSign(S.carSign, n); drawFloorSign(S.landSign, n);
     if (where) newTestPot();
     stepLift(0); B_.car.redraw();
   }
@@ -1114,9 +1096,7 @@ export function startCase(root, { rec } = {}) {
     if (lift.state !== "idle" && lift.state !== "opening") return [{ x0: -CAR.x + 0.2, x1: CAR.x - 0.2, z0: CAR.z0 + 0.2, z1: CAR.z1 - 0.15 }];
     const A = [
       { x0: -CAR.x + 0.2, x1: CAR.x - 0.2, z0: CAR.z0 + 0.2, z1: CAR.z1 - 0.15 },                  // in the lift
-      { x0: -CAR.door + 0.15, x1: CAR.door - 0.15, z0: CAR.z1 - 0.3, z1: -ROOM_D + 0.3 },            // its doorway
-      { x0: -BW / 2 + 0.2, x1: BW / 2 - 0.2, z0: -ROOM_D + 0.2, z1: -0.25 },                         // the room
-      { x0: -DOOR_W / 2 + 0.15, x1: DOOR_W / 2 - 0.15, z0: -0.4, z1: 0.4 },                          // the glass doorway
+      { x0: -DOOR_W / 2 + 0.15, x1: DOOR_W / 2 - 0.15, z0: CAR.z1 - 0.3, z1: 0.45 },                 // its doorway, in the wall
     ];
     if (lift.level === 1) A.push(YARD);
     else A.push({ x0: -BW / 2 + 0.2, x1: BW / 2 - 0.2, z0: 0.2, z1: DEPTH - LEDGE - 0.05 });      // the balcony
