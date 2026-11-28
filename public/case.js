@@ -206,28 +206,32 @@ export function startCase(root, { rec } = {}) {
       const k = Math.max(1, Math.floor(gap / 2.4));
       for (let j = 0; j < k; j++) winX.push(a + (gap * (j + 0.5)) / k);
     }
-    const glassM = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.85, roughness: 0.06, envMapIntensity: 1.0 });
+    const glassM = windowGlass();
     const frameM = plain(0xd8d6d0, { roughness: 0.5 });
     const nWin = winX.length * floors, nDoor = cols.length * (floors - 1);
     const glass = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 0.04), glassM, nWin + nDoor);
     const frame = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 0.05), frameM, nWin + nDoor);
-    let gi = 0;
+    const sills = new THREE.InstancedMesh(new THREE.BoxGeometry(1.74, 0.05, 0.14), plain(0xcfcac1, { roughness: 0.8 }), nWin);
+    sills.castShadow = true; sills.receiveShadow = true; B.add(sills);
+    let gi = 0, si0 = 0;
     const q = new THREE.Quaternion(), sc = new THREE.Vector3(), ps = new THREE.Vector3();
     const put = (mesh, i, px, py, pz, sx, sy, sz) => { ps.set(px, py, pz); sc.set(sx, sy, sz); m4.compose(ps, q, sc); mesh.setMatrixAt(i, m4); };
     for (let n = 1; n <= floors; n++) {
       const y0 = (n - 1) * h;
       for (const wx of winX) {
         put(frame, gi, wx, y0 + 1.55, 0.01, 1.62, 1.52, 1); put(glass, gi, wx, y0 + 1.55, 0.03, 1.5, 1.4, 1); gi++;
+        put(sills, si0++, wx, y0 + 0.77, 0.07, 1, 1, 1);
       }
     }
+    sills.count = si0;
     for (let n = 2; n <= floors; n++) for (const cx of cols) {
       if (main && cx === 0) continue;   // the middle column has the lift's doors instead: built in columnDoors()
       const y0 = (n - 1) * h + 0.15;
       put(frame, gi, cx, y0 + 1.1, 0.01, 2.5, 2.25, 1); put(glass, gi, cx, y0 + 1.1, 0.03, 2.38, 2.13, 1); gi++;
     }
     glass.count = frame.count = gi;
-    // each window a little different: some with curtains, some darker
-    const tint = new THREE.Color(), tints = [0x56636c, 0x4b5862, 0x6b6f66, 0x7a6a5a, 0x5d6870, 0x8a8478];
+    // each window a little different: one of four insides (in windowGlass), and a slight tint
+    const tint = new THREE.Color(), tints = [0xffffff, 0xf3f1ec, 0xe7eaee, 0xfff3e4, 0xe0e4e7, 0xf6f6f6];
     for (let i = 0; i < gi; i++) glass.setColorAt(i, tint.setHex(tints[Math.floor(R() * tints.length)]));
     B.add(frame, glass);
     // balconies: a slab, a low wall up to a flat ledge at rail height, and the railing bars between
@@ -295,6 +299,63 @@ export function startCase(root, { rec } = {}) {
     tex.colorSpace = THREE.SRGBColorSpace; tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.anisotropy = 8;
     tex.repeat.set(size / 1.2, size / 1.2);
     return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9, metalness: 0 });
+  }
+  /**
+   * The glass of every window and balcony door: one picture with four kinds of window in it (curtains drawn back,
+   * blinds half down, a net curtain, a room with a lamp), drawn on a canvas; each window shows one of the four, chosen
+   * from its number, with the sky reflected in the upper part of the glass. Nothing to download.
+   */
+  let glassMat = null;
+  function windowGlass() {
+    if (glassMat) return glassMat;
+    const N = 512, cv = document.createElement("canvas"); cv.width = cv.height = N * 2;
+    const g = cv.getContext("2d");
+    const rnd = (a, b) => a + Math.random() * (b - a);
+    for (let k = 0; k < 4; k++) {
+      const ox = (k % 2) * N, oy = Math.floor(k / 2) * N;
+      g.save(); g.beginPath(); g.rect(ox, oy, N, N); g.clip(); g.translate(ox, oy);
+      // the room behind: dark, a little warmer low down
+      const room = g.createLinearGradient(0, 0, 0, N); room.addColorStop(0, "#23262a"); room.addColorStop(1, "#2f2a25");
+      g.fillStyle = room; g.fillRect(0, 0, N, N);
+      if (k === 3) {   // a lamp on, a shelf and a plant
+        const lamp = g.createRadialGradient(330, 220, 10, 330, 220, 220); lamp.addColorStop(0, "rgba(255,214,150,0.75)"); lamp.addColorStop(1, "rgba(255,214,150,0)");
+        g.fillStyle = lamp; g.fillRect(0, 0, N, N);
+        g.fillStyle = "#3b3129"; g.fillRect(60, 300, 200, 16); g.fillRect(60, 380, 200, 16);
+        for (let i = 0; i < 9; i++) { g.fillStyle = ["#6b4b3a", "#3c5566", "#7a6a45"][i % 3]; g.fillRect(70 + i * 20, 255 + (i % 2) * 6, 14, 45 - (i % 2) * 6); }
+        g.fillStyle = "#263522"; for (let i = 0; i < 14; i++) { g.beginPath(); g.ellipse(410 + rnd(-40, 40), 420 + rnd(-60, 20), 18, 46, rnd(-1, 1), 0, 7); g.fill(); }
+      }
+      if (k === 0) {   // curtains drawn back to both sides
+        for (const [x0, x1] of [[0, 150], [362, N]]) {
+          for (let x = x0; x < x1; x++) { const f = 0.5 + 0.5 * Math.sin(x * 0.19); g.fillStyle = `rgb(${190 + f * 25},${170 + f * 22},${138 + f * 18})`; g.fillRect(x, 0, 1, N); }
+        }
+      }
+      if (k === 1) {   // blinds two thirds down
+        for (let y = 0; y < N * 0.66; y += 16) { g.fillStyle = "#d8d4cb"; g.fillRect(0, y, N, 12); g.fillStyle = "#a9a49a"; g.fillRect(0, y + 12, N, 2); }
+      }
+      if (k === 2) {   // a net curtain across the whole window
+        for (let x = 0; x < N; x++) { const f = 0.5 + 0.5 * Math.sin(x * 0.11); g.fillStyle = `rgba(236,233,226,${0.55 + f * 0.15})`; g.fillRect(x, 0, 1, N); }
+      }
+      // the sky reflected in the glass, and a soft diagonal sheen
+      const sky = g.createLinearGradient(0, 0, 0, N * 0.7); sky.addColorStop(0, "rgba(198,212,222,0.42)"); sky.addColorStop(1, "rgba(198,212,222,0)");
+      g.fillStyle = sky; g.fillRect(0, 0, N, N);
+      g.save(); g.translate(N / 2, N / 2); g.rotate(-0.6); const sh = g.createLinearGradient(-60, 0, 60, 0);
+      sh.addColorStop(0, "rgba(255,255,255,0)"); sh.addColorStop(0.5, "rgba(255,255,255,0.13)"); sh.addColorStop(1, "rgba(255,255,255,0)");
+      g.fillStyle = sh; g.fillRect(-60, -N, 120, 2 * N); g.restore();
+      // the window's own bars: one upright in the middle, one across near the top
+      g.fillStyle = "#dcdad4"; g.fillRect(N / 2 - 6, 0, 12, N); g.fillRect(0, N * 0.3 - 5, N, 10);
+      g.restore();
+    }
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
+    glassMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.12, metalness: 0.2, envMapIntensity: 0.6 });
+    // each window (one instance) shows one quarter of the picture, picked from its number
+    glassMat.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader.replace("#include <uv_vertex>", `#include <uv_vertex>
+        #if defined( USE_INSTANCING ) && defined( USE_MAP )
+          float cell = floor(fract(sin(float(gl_InstanceID) * 12.9898) * 43758.5453) * 4.0);
+          vMapUv = vMapUv * 0.5 + vec2(mod(cell, 2.0), floor(cell / 2.0)) * 0.5;
+        #endif`);
+    };
+    return glassMat;
   }
   /** A soft dark strip on the ground: wet from water dripping off the edge above. */
   let dripTex = null;
