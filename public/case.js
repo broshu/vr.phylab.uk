@@ -138,7 +138,7 @@ export function startCase(root, { rec } = {}) {
     note.hidden = true;
     S = {};
     // ---------- the ground ----------
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(80, 80), tiled("concrete_pavers_02", 40, 40, { metalness: 0 }));
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(80, 80), pavingMaterial(80));
     ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(mark(ground));
 
     // ---------- the block of flats (the facade is the plane z = 0, the building behind it) ----------
@@ -149,6 +149,7 @@ export function startCase(root, { rec } = {}) {
     building({ x: 15.2, z: 12.5, ry: -Math.PI / 2, width: 27, floors: 9, h: 2.9, rail: 1.05, cols: [-8, 0, 8] });
 
     crimeScene();
+    policeTape();
     theTree();
     props();
     tools();
@@ -269,6 +270,32 @@ export function startCase(root, { rec } = {}) {
     return B;
   }
 
+  /**
+   * The courtyard's paving: square concrete slabs 0.6 m across, drawn once on a canvas (four slabs of slightly different
+   * shades, with fine speckle and grout between), then repeated over the whole ground.
+   */
+  function pavingMaterial(size) {
+    const N = 512, cv = document.createElement("canvas"); cv.width = cv.height = N * 2;
+    const g = cv.getContext("2d"), grout = 10;
+    g.fillStyle = "#3e3b37"; g.fillRect(0, 0, N * 2, N * 2);
+    const shades = ["#6f6a63", "#76716a", "#6a655e", "#736d66"];
+    for (let i = 0; i < 4; i++) {
+      const x = (i % 2) * N + grout / 2, y = Math.floor(i / 2) * N + grout / 2, w = N - grout;
+      g.fillStyle = shades[i]; g.fillRect(x, y, w, w);
+      for (let k = 0; k < 2600; k++) {   // speckle: the grain of the concrete
+        const l = Math.random() < 0.5 ? 255 : 0;
+        g.fillStyle = `rgba(${l},${l},${l},${0.03 + Math.random() * 0.07})`; g.fillRect(x + Math.random() * w, y + Math.random() * w, 1 + Math.random() * 3, 1 + Math.random() * 3);
+      }
+      const gr = g.createLinearGradient(x, y, x + w, y + w);   // a little wear across each slab
+      gr.addColorStop(0, "rgba(0,0,0,0.05)"); gr.addColorStop(0.5, "rgba(0,0,0,0)"); gr.addColorStop(1, "rgba(0,0,0,0.06)");
+      g.fillStyle = gr; g.fillRect(x, y, w, w);
+      g.strokeStyle = "rgba(0,0,0,0.18)"; g.lineWidth = 3; g.strokeRect(x + 1.5, y + 1.5, w - 3, w - 3);
+    }
+    const tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace; tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.anisotropy = 8;
+    tex.repeat.set(size / 1.2, size / 1.2);
+    return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9, metalness: 0 });
+  }
   /** A soft dark strip on the ground: wet from water dripping off the edge above. */
   let dripTex = null;
   function drip(w, d = 0.3) {
@@ -325,12 +352,12 @@ export function startCase(root, { rec } = {}) {
   const railTop = (n) => (n - 1) * C.h + C.rail;
 
   function crimeScene() {
-    S.restPots = {}; S.decor = {};
+    S.rail = {}; S.decor = {};
     for (let n = 2; n <= NF; n++) {
       const sus = C.suspects.includes(n);
       if (!sus && R() < 0.25) continue;                      // some balconies have no pots at all
       const made = potsRow(S.main, 0, railTop(n), 5, sus ? 0 : null, sus);
-      if (!sus) S.restPots[n] = made.find((o) => Math.abs(o.position.x) < 0.01);
+      S.rail[n] = made;
       // a little life on the suspects' balconies (the same kinds of things on all three, at random)
       if (sus) {
         const y0 = (n - 1) * C.h, k = Math.floor(R() * 3); S.decor[n] = k;
@@ -549,7 +576,7 @@ export function startCase(root, { rec } = {}) {
     const b = boardHit(c);
     if (b) { const id = b.object.userData.board.at(b.uv); if (id) pressBoard(b.object.userData.board, id); return; }
     if (radioHit(c)) { if (radio.last && !radio.talking) speak(radio.last); return; }
-    if (potHit(c)) { push.charge = { c, t: 0 }; return; }
+    const ph = potHit(c); if (ph) { push.charge = { c, t: 0, pot: ph.object.userData.pot }; return; }
     if (c === rangeCtrl) { c.userData.laserOn = true; return; }
     if (c === tapeCtrl) {
       const h = surfaceHit(c); if (!h) return;
@@ -558,7 +585,7 @@ export function startCase(root, { rec } = {}) {
     }
   }
   function selectEnd(c) {
-    if (push.charge && push.charge.c === c) { launch(chargeSpeed(push.charge.t), "trigger"); return; }
+    if (push.charge && push.charge.c === c) { launch(chargeSpeed(push.charge.t), "trigger", push.charge.pot); return; }
     if (c !== rangeCtrl || !c.userData.laserOn) return;
     c.userData.laserOn = false; T_.laser.visible = T_.dot.visible = false;
     const h = surfaceHit(c);
@@ -701,7 +728,7 @@ export function startCase(root, { rec } = {}) {
       if (lift.doors === 0) {
         lift.state = "moving"; lift.t = 0; lift.y0 = levelY(lift.level); lift.y1 = levelY(lift.target);
         lift.T = 1.5 + Math.abs(lift.y1 - lift.y0) / 3.2;
-        clearPush(); for (const k in S.restPots) S.restPots[k].visible = true;
+        clearPush();
         if (S.hum) { S.hum.setVolume(0.35); if (!S.hum.isPlaying && S.hum.buffer) S.hum.play(); }
       }
     } else if (lift.state === "moving") {
@@ -713,7 +740,7 @@ export function startCase(root, { rec } = {}) {
       if (f >= 1) {
         lift.level = lift.target; lift.target = 0; where = lift.level > 1 ? lift.level : 0;
         drawFloorSign(S.carSign, lift.level); drawFloorSign(S.landSign, lift.level); lift.shown = 0;
-        if (where) newTestPot();
+        armRail();
         if (S.hum && S.hum.isPlaying) S.hum.stop();
         play("fx_ding", S.car, 0.8);
         lift.state = "opening"; B_.car.redraw();
@@ -727,11 +754,11 @@ export function startCase(root, { rec } = {}) {
   }
   /** Straight to floor n, no ride (for the preview and for leaving VR). */
   function goTo(n) {
-    clearPush(); for (const k in S.restPots) S.restPots[k].visible = true;
+    clearPush();
     lift.level = n; lift.target = 0; lift.state = "idle"; lift.doors = 1; where = n > 1 ? n : 0;
     const y = levelY(n); S.car.position.y = y;
     drawFloorSign(S.carSign, n); drawFloorSign(S.landSign, n);
-    if (where) newTestPot();
+    armRail();
     stepLift(0); B_.car.redraw();
   }
 
@@ -1057,15 +1084,14 @@ export function startCase(root, { rec } = {}) {
     cone.add(base, body, band); cone.position.copy(S.cone); scene.add(shadow(cone));
   }
 
-  // ---------- the push test: the pot on the rail in front of you ----------
-  // Point at it and hold the trigger: the push builds up (an arrow behind the pot grows, the controller shakes harder,
-  // the speed shows above the pot); let go and the pot leaves the rail horizontally at that speed.
-  // Or push it with the controller itself: it leaves at the speed your hand was moving outwards.
+  // ---------- the push test: the pots on the rail of the balcony you are on ----------
+  // Point at one and hold the trigger: the push builds up (an arrow behind the pot grows, the controller shakes harder,
+  // the speed shows above the pot); let go and the pot leaves the rail horizontally at that speed. Or push it with the
+  // controller itself: it leaves at the speed your hand was moving outwards. Each pot pushed is gone from the rail
+  // (someone in the flat shouts), and stays where it landed, with a flag saying which floor and how fast.
   const SLOT_Z = DEPTH - LEDGE / 2 + 0.05;
-  const push = { pot: null, hit: null, label: null, arrow: null, charge: null, flying: null, flights: [], waitNew: 0, hover: false, prev: new Map() };
+  const push = { hits: [], label: null, arrow: null, charge: null, flying: null, line: null, hover: null, prev: new Map(), count: 0 };
   function pushTest() {
-    push.hit = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.4, 12), new THREE.MeshBasicMaterial({ visible: false }));
-    push.hit.visible = false; scene.add(push.hit);
     push.label = screenTex(320, 96);
     push.sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: push.label.t, depthTest: false, transparent: true }));
     push.sprite.scale.set(0.27, 0.081, 1); push.sprite.renderOrder = 5; push.sprite.visible = false; scene.add(push.sprite);
@@ -1074,6 +1100,7 @@ export function startCase(root, { rec } = {}) {
     const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1, 10), am), head = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.07, 14), am);
     shaft.rotation.x = Math.PI / 2; head.rotation.x = Math.PI / 2; shaft.renderOrder = head.renderOrder = 4;
     push.arrow = new THREE.Group(); push.arrow.add(shaft, head); push.arrow.userData = { shaft, head }; push.arrow.visible = false; scene.add(push.arrow);
+    push.voice = new THREE.Object3D(); scene.add(push.voice);
   }
   function label(text, sub = "") {
     const { g, cv, t } = push.label;
@@ -1085,85 +1112,148 @@ export function startCase(root, { rec } = {}) {
     t.needsUpdate = true;
   }
   const slotY = () => railTop(where);
-  function newTestPot() {
-    if (push.pot) scene.remove(push.pot);
-    if (S.restPots[where]) S.restPots[where].visible = false;
-    push.pot = pot(true); push.pot.position.set(0, slotY(), SLOT_Z); scene.add(push.pot);
-    push.hit.position.set(0, slotY() + 0.17, SLOT_Z);
+  /** On arriving at a balcony: make each pot still on its rail something you can point at. */
+  function armRail() {
+    for (const h of push.hits) scene.remove(h);
+    push.hits = [];
+    if (!where) return;
+    for (const p of S.rail[where] || []) {
+      const h = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.4, 12), new THREE.MeshBasicMaterial({ visible: false }));
+      h.position.set(p.position.x, slotY() + 0.17, SLOT_Z); h.userData.pot = p; scene.add(h); push.hits.push(h);
+    }
   }
-  function setArrow(v) {
+  function showLabelAt(p) { push.sprite.visible = true; push.sprite.position.set(p.position.x, slotY() + 0.5, SLOT_Z); }
+  function setArrow(v, p) {
     const L = 0.06 + 0.07 * v, { shaft, head } = push.arrow.userData, zTip = SLOT_Z - 0.14;
     shaft.scale.y = L; shaft.position.set(0, 0, -0.035 - L / 2); head.position.set(0, 0, 0);
-    push.arrow.position.set(0, slotY() + 0.12, zTip - 0.035); push.arrow.visible = true;
+    push.arrow.position.set(p.position.x, slotY() + 0.12, zTip - 0.035); push.arrow.visible = true;
   }
-  const potHit = (c) => { if (!where || !push.pot || push.flying) return null; aim(c); ray.far = 3; const h = ray.intersectObject(push.hit, false)[0]; ray.far = 60; return h || null; };
+  const potHit = (c) => { if (!where || !push.hits.length || push.flying) return null; aim(c); ray.far = 3; const h = ray.intersectObjects(push.hits, false)[0]; ray.far = 60; return h || null; };
   function chargeSpeed(t) { return Math.min(8, 0.3 + 0.9 * t); }
-  function launch(v, how) {
-    if (!where || !push.pot || push.flying) return;
+  function launch(v, how, p) {
+    p = p || (S.rail[where] || [])[0];
+    if (!where || !p || push.flying) return;
     v = Math.round(v * 10) / 10;
-    const line = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xffb02e })); line.frustumCulled = false; scene.add(line);
-    push.flying = { p: push.pot, line, t: 0, y: slotY(), v, pts: [], how };
-    push.pot = null; push.charge = null; push.arrow.visible = false;
-    label(`${v.toFixed(1)} m/s`); push.sprite.visible = true; push.sprite.position.set(0, slotY() + 0.5, SLOT_Z);
-    log("push", { floor: where, v, how });
+    // off the rail for good
+    S.rail[where] = S.rail[where].filter((o) => o !== p);
+    scene.attach(p); armRail();
+    if (push.line) scene.remove(push.line);
+    push.line = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xffb02e })); push.line.frustumCulled = false; scene.add(push.line);
+    push.flying = { p, x: p.position.x, t: 0, y: slotY(), v, pts: [], how, floor: where };
+    push.charge = null; push.arrow.visible = false; push.count++;
+    label(`${v.toFixed(1)} m/s`); showLabelAt(p);
+    log("push", { floor: where, v, how, x: +p.position.x.toFixed(2) });
+    // someone inside is not pleased
+    const k = 1 + Math.floor(Math.random() * 6), vi = Math.floor(Math.random() * 4);
+    push.voice.position.set(p.position.x, levelY(where) + 1.5, -0.4);
+    setTimeout(() => { play(`a${k}_${vi}`, push.voice, 1.4); if (renderer.xr.isPresenting) showSub(`Floor ${push.flying ? push.flying.floor : where}`, LINES[`a${k}_${vi}`] || "", 3); }, 650);
   }
   function stepPush(dt) {
     const f = push.flying;
-    if (f) {
-      f.t += dt;
-      // it slides the last few centimetres to the edge of the ledge, then flies (from the edge, as a projectile)
-      const z = EDGE + f.v * f.t, y = f.y - 0.5 * G * f.t * f.t;
-      if (y <= 0) {
-        const tl = Math.sqrt((2 * f.y) / G), zl = EDGE + f.v * tl;
-        f.p.position.set(0, 0, zl); f.pts.push(new THREE.Vector3(0, 0.02, zl)); f.line.geometry.setFromPoints(f.pts);
-        const ring = new THREE.Mesh(new THREE.RingGeometry(0.12, 0.17, 32), new THREE.MeshBasicMaterial({ color: 0xffb02e, side: THREE.DoubleSide }));
-        ring.rotation.x = -Math.PI / 2; ring.position.set(0, 0.02, zl); scene.add(ring);
-        push.flights.push([f.p, f.line, ring]); push.flying = null; push.waitNew = 0.8;
-        while (push.flights.length > 3) for (const o of push.flights.shift()) scene.remove(o);
-      } else {
-        f.p.position.set(0, y, z); f.p.rotation.x += dt * 2.5;
-        f.pts.push(new THREE.Vector3(0, y + 0.1, z)); f.line.geometry.setFromPoints(f.pts);
-      }
+    if (!f) return;
+    f.t += dt;
+    const z = EDGE + f.v * f.t, y = f.y - 0.5 * G * f.t * f.t;
+    if (y <= 0) {
+      const tl = Math.sqrt((2 * f.y) / G), zl = EDGE + f.v * tl;
+      f.pts.push(new THREE.Vector3(f.x, 0.02, zl)); push.line.geometry.setFromPoints(f.pts);
+      // it lands on its side, a little soil out of it, and a flag stuck in it
+      f.p.position.set(f.x, 0.115, zl + 0.08); f.p.rotation.set(0, 0, 0); f.p.rotateY(Math.random() * 6.28); f.p.rotateZ(Math.PI / 2 * 0.92);
+      const spill = new THREE.Mesh(new THREE.CircleGeometry(0.16, 18), new THREE.MeshStandardMaterial({ color: 0x4a3526, roughness: 1, transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+      spill.rotation.x = -Math.PI / 2; spill.scale.set(1, 1.6, 1); spill.position.set(f.x, 0.006, zl + 0.2); scene.add(spill);
+      evidenceFlag(new THREE.Vector3(f.x + 0.12, 0, zl + 0.08), "Test", `Floor ${f.floor} · ${f.v.toFixed(1)} m/s`);
+      push.flying = null;
+    } else {
+      f.p.position.set(f.x, y, z); f.p.rotation.x += dt * 2.5;
+      f.pts.push(new THREE.Vector3(f.x, y + 0.1, z)); push.line.geometry.setFromPoints(f.pts);
     }
-    if (push.waitNew > 0 && (push.waitNew -= dt) <= 0 && where) newTestPot();
   }
-  /** In VR, every frame: the trigger charge, the hand push, and the hint when you point at the pot. */
+  /** In VR, every frame: the trigger charge, the hand push, and the hint when you point at a pot. */
   function updatePush(dt) {
     if (!where) return;
     const ch = push.charge;
     if (ch) {
       ch.t += dt;
       const v = chargeSpeed(ch.t);
-      setArrow(v); label(`${v.toFixed(1)} m/s`); push.sprite.visible = true; push.sprite.position.set(0, slotY() + 0.5, SLOT_Z);
-      if (push.pot) push.pot.rotation.z = Math.sin(ch.t * 40) * 0.004 * v;
+      setArrow(v, ch.pot); label(`${v.toFixed(1)} m/s`); showLabelAt(ch.pot);
+      ch.pot.rotation.z = Math.sin(ch.t * 40) * 0.004 * v;
       const gp = ch.c.userData.source && ch.c.userData.source.gamepad, hap = gp && gp.hapticActuators && gp.hapticActuators[0];
       if (hap && hap.pulse) { try { hap.pulse(Math.min(1, 0.08 + v / 8), 40); } catch (e) { /* not supported */ } }
     }
-    // pushing it with the controller itself
-    const centre = push.pot ? push.pot.position.clone().add(new THREE.Vector3(0, 0.12, 0)) : null;
+    // pushing one with the controller itself
     for (const c of ctrls) {
       if (!c.userData.source) continue;
       const p = new THREE.Vector3().setFromMatrixPosition(c.matrixWorld), q = push.prev.get(c);
       push.prev.set(c, p);
-      if (!q || !centre || push.charge || push.flying || dt <= 0) continue;
+      if (!q || push.charge || push.flying || dt <= 0) continue;
       const vz = (p.z - q.z) / dt;
-      if (p.distanceTo(centre) < 0.16 && vz > 0.4) launch(vz, "hand");
+      if (vz <= 0.4) continue;
+      for (const pt of S.rail[where] || []) if (p.distanceTo(new THREE.Vector3(pt.position.x, slotY() + 0.12, SLOT_Z)) < 0.16) { launch(vz, "hand", pt); break; }
     }
-    // pointing at the pot: say what to do (once, before the first push)
-    if (!ch && !push.flying && push.pot) {
-      const pointing = ctrls.some((c) => c.userData.source && potHit(c));
-      if (pointing && !push.hover) { label("", "Hold the trigger to push"); push.sprite.visible = true; push.sprite.position.set(0, slotY() + 0.5, SLOT_Z); }
-      if (!pointing && push.hover && push.sprite.visible && !push.flights.length) push.sprite.visible = false;
-      push.hover = pointing;
+    // pointing at a pot: say what to do (until the first push)
+    if (!ch && !push.flying) {
+      let pointed = null;
+      for (const c of ctrls) { if (!c.userData.source) continue; const h = potHit(c); if (h) { pointed = h.object.userData.pot; break; } }
+      if (pointed && pointed !== push.hover && !push.count) { label("", "Hold the trigger to push"); showLabelAt(pointed); }
+      if (!pointed && push.hover && !push.count) push.sprite.visible = false;
+      push.hover = pointed;
     }
   }
+  /** When the lift leaves: stop any push in the making (what is on the ground stays). */
   function clearPush() {
-    if (push.flying) { scene.remove(push.flying.p, push.flying.line); push.flying = null; }
-    for (const f of push.flights) for (const o of f) scene.remove(o);
-    push.flights = []; push.charge = null; push.waitNew = 0;
-    if (push.pot) { scene.remove(push.pot); push.pot = null; }
+    if (push.flying) { while (push.flying) stepPush(0.05); }
+    push.charge = null;
     if (push.arrow) push.arrow.visible = false;
     if (push.sprite) push.sprite.visible = false;
+    if (push.line) { scene.remove(push.line); push.line = null; }
+    for (const h of push.hits) scene.remove(h); push.hits = [];
+  }
+
+  // ---------- the scene of the crime: police tape round the broken pot, and flags on the evidence ----------
+  /** A little flag on a wire, stuck in the ground or in a pot: a big word and a small line under it. */
+  function evidenceFlag(at, big, small = "") {
+    const g = new THREE.Group(); g.position.copy(at); g.rotation.y = (Math.random() - 0.5) * 0.8;
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.55, 6), plain(0x9a9fa3, { metalness: 0.7, roughness: 0.4 })); pole.position.y = 0.275; g.add(pole);
+    const s = screenTex(256, 144), { g: c, cv, t } = s;
+    c.fillStyle = "#ffd21a"; c.fillRect(0, 0, cv.width, cv.height); c.strokeStyle = "#1a1a1a"; c.lineWidth = 6; c.strokeRect(3, 3, cv.width - 6, cv.height - 6);
+    c.fillStyle = "#111"; c.textAlign = "center";
+    c.font = `800 ${small ? 56 : 64}px -apple-system, Arial`; c.fillText(big, cv.width / 2, small ? 66 : 92);
+    if (small) { c.font = "600 27px -apple-system, Arial"; c.fillText(small, cv.width / 2, 112); }
+    t.needsUpdate = true;
+    for (const side of [0, Math.PI]) {
+      const f = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.135), new THREE.MeshStandardMaterial({ map: t, roughness: 0.8, side: THREE.FrontSide }));
+      f.rotation.y = side; f.position.set(0.122, 0.48, side ? -0.001 : 0.001); g.add(f);
+    }
+    scene.add(shadow(g, true, false));
+    return g;
+  }
+  /** Yellow police tape on four posts round the broken pot and its soil, about 1.8 m by 1.8 m. */
+  function policeTape() {
+    const L = S.landing, x0 = -0.9, x1 = 0.9, z0 = L.z - 0.45, z1 = L.z + 1.35;
+    const cv = document.createElement("canvas"); cv.width = 1024; cv.height = 64;
+    const g = cv.getContext("2d");
+    g.fillStyle = "#ffd400"; g.fillRect(0, 0, 1024, 64);
+    g.fillStyle = "#111"; g.font = "800 28px -apple-system, Arial"; g.textBaseline = "middle";
+    g.fillText("POLICE LINE  —  DO NOT CROSS  —", 16, 33); g.fillText("POLICE LINE  —  DO NOT CROSS  —", 528, 33);
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.wrapS = THREE.RepeatWrapping; tex.anisotropy = 4;
+    const posts = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
+    const postM = plain(0x2b2b2b, { roughness: 0.6 }), capM = plain(0xd8d8d8);
+    for (const [x, z] of posts) {
+      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.95, 10), postM); p.position.set(x, 0.475, z);
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.04, 16), postM); base.position.set(x, 0.02, z);
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.026, 10, 8), capM); cap.position.set(x, 0.96, z);
+      scene.add(shadow(p), shadow(base), cap);
+    }
+    for (let i = 0; i < 4; i++) {
+      const [ax, az] = posts[i], [bx, bz] = posts[(i + 1) % 4], len = Math.hypot(bx - ax, bz - az);
+      const t = tex.clone(); t.repeat.set(len / 1.9, 1); t.needsUpdate = true;
+      // two faces back to back, so the words read the right way round from both sides
+      for (const side of [0, Math.PI]) {
+        const m = new THREE.Mesh(new THREE.PlaneGeometry(len, 0.06), new THREE.MeshStandardMaterial({ map: t, roughness: 0.6 }));
+        m.position.set((ax + bx) / 2, 0.86, (az + bz) / 2); m.rotation.y = -Math.atan2(bz - az, bx - ax) + side;
+        scene.add(m);
+      }
+    }
+    evidenceFlag(new THREE.Vector3(0.18, 0, L.z + 0.12), "Evidence");
   }
 
   /** In the preview only, with ?answer: the numbers of this case. */
