@@ -1,4 +1,5 @@
-// vr.phylab.uk — the Worker. Everything in public/ is served as static files; only /api/duel comes here first:
+// vr.phylab.uk — the Worker. Everything in public/ is served as static files; only /api/* comes here first.
+// /api/radio: the flowerpot case's radio (see radio.js). /api/duel:
 // a WebSocket to the Duel lobby (one Durable Object for the whole site, like the one game hall of old QQ games).
 //
 // The lobby has a few tables with two seats each. A player only gives a name (chosen from a list on the page) and a
@@ -7,6 +8,7 @@
 // During a game the lobby only passes messages between the two players of that table, and it keeps the score:
 // a hit is reported by the player whose browser follows that charge (see public/duel.js), and is counted once.
 import { DurableObject } from "cloudflare:workers";
+import { radio } from "./radio.js";
 
 const TABLES = 6, HP = 5, COUNTDOWN = 3000, GRACE = 10000;
 const RELAY = new Set(["pose", "fire", "proj", "gone"]);
@@ -18,6 +20,7 @@ export default {
       if (request.headers.get("Upgrade") !== "websocket") return new Response("This address takes a WebSocket.", { status: 426 });
       return env.LOBBY.get(env.LOBBY.idFromName("duel")).fetch(request);
     }
+    if (url.pathname === "/api/radio") return radio(request, env);
     return env.ASSETS.fetch(request);
   },
 };

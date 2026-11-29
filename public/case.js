@@ -131,7 +131,7 @@ export function startCase(root, { rec } = {}) {
 
   // things the tools can measure to, and boards the hands can press
   const measurable = [], pickables = [];
-  const mark = (o) => { measurable.push(o); return o; };
+  const mark = (o, tag) => { measurable.push(o); if (tag) o.userData.tag = tag; return o; };
 
   let S = null;   // set once the scene is built
   function build() {
@@ -180,7 +180,7 @@ export function startCase(root, { rec } = {}) {
         if (x1 - x0 < 0.001 || y1 - y0 < 0.001) return;
         const g = new THREE.PlaneGeometry(x1 - x0, y1 - y0), uv = g.attributes.uv, P = g.attributes.position;
         for (let i = 0; i < P.count; i++) uv.setXY(i, P.getX(i) + (x0 + x1) / 2, P.getY(i) + (y0 + y1) / 2);
-        const m = new THREE.Mesh(g, wm); m.position.set((x0 + x1) / 2, (y0 + y1) / 2, 0); m.receiveShadow = true; B.add(mark(m));
+        const m = new THREE.Mesh(g, wm); m.position.set((x0 + x1) / 2, (y0 + y1) / 2, 0); m.receiveShadow = true; B.add(mark(m, "the wall of the block of flats"));
       };
       piece(-width / 2, -DOOR_W / 2, 0, top); piece(DOOR_W / 2, width / 2, 0, top);
       for (let n = 1; n <= floors; n++) piece(-DOOR_W / 2, DOOR_W / 2, (n - 1) * h + DOOR_H, n < floors ? n * h : top);
@@ -196,7 +196,7 @@ export function startCase(root, { rec } = {}) {
     const bands = new THREE.InstancedMesh(new THREE.BoxGeometry(width, 0.14, 0.06), bandM, floors);
     const m4 = new THREE.Matrix4();
     for (let n = 1; n <= floors; n++) { m4.makeTranslation(0, (n - 1) * h + (n === 1 ? 0.07 : 0), 0.03); bands.setMatrixAt(n - 1, m4); }
-    B.add(bands); if (main) mark(bands);
+    B.add(bands); if (main) mark(bands, "a floor band on the wall");
     // windows between the balcony columns (two per gap), and glass doors at the back of each balcony
     const winX = [];
     const edges = [-width / 2, ...cols.map((c) => [c - BW / 2, c + BW / 2]).flat(), width / 2];
@@ -254,7 +254,7 @@ export function startCase(root, { rec } = {}) {
       for (let k = 0; k < perFront; k++) put(bars, bi++, cx - BW / 2 + (k + 0.5) * (BW / perFront), y0 + bh / 2, DEPTH - 0.06, 1, bh, 1);
       for (const sx of [-1, 1]) for (let k = 0; k < perSide; k++) put(bars, bi++, cx + (sx * BW) / 2, y0 + bh / 2, (k + 0.5) * (DEPTH / perSide), 1, bh, 1);
     }
-    for (const o of [slab, ledgeF, ledgeS, bars]) { o.castShadow = true; o.receiveShadow = true; B.add(o); if (main && o !== bars) mark(o); }
+    for (const o of [slab, ledgeF, ledgeS, bars]) { o.castShadow = true; o.receiveShadow = true; B.add(o); if (main && o !== bars) mark(o, o === slab ? "a balcony floor" : "the top of a balcony rail"); }
     for (const o of [frame, glass]) o.receiveShadow = true;
     if (main) {
       columnDoors(B, floors, h);
@@ -454,7 +454,7 @@ export function startCase(root, { rec } = {}) {
     const rootBall = new THREE.Mesh(new THREE.SphereGeometry(0.09, 12, 8), tiled("brown_mud_02", 0.3, 0.3, { metalness: 0 })); rootBall.scale.set(1, 0.75, 1.1); plant.add(rootBall);
     const tuft = M.shrub_04.clone(true); tuft.scale.setScalar(1.1); tuft.rotation.z = 1.2; tuft.position.set(0.05, 0.02, 0); plant.add(tuft);
     plant.position.set(-0.25, 0.06, zL + 0.8); plant.rotation.y = 0.6; shards.add(plant);
-    shadow(shards); shards.traverse((o) => { if (o.isMesh) measurable.push(o); });
+    shadow(shards); shards.traverse((o) => { if (o.isMesh) { measurable.push(o); o.userData.tag = "the broken pot"; } });
     // the soil, spread forwards from where it hit
     const soilTex = (() => {
       const cv = document.createElement("canvas"); cv.width = 256; cv.height = 512;
@@ -498,7 +498,7 @@ export function startCase(root, { rec } = {}) {
     scene.add(tree);
     // a proxy for the trunk, so the tools can measure to it without testing the whole tree
     const trunkP = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 3, 8), new THREE.MeshBasicMaterial({ visible: false }));
-    trunkP.position.set(tx, 1.5, tz); scene.add(mark(trunkP));
+    trunkP.position.set(tx, 1.5, tz); scene.add(mark(trunkP, "the tree trunk"));
     // a bed of soil round the trunk, with a kerb
     const bed = new THREE.Mesh(new THREE.CircleGeometry(1.3, 40), tiled("brown_mud_02", 1.2, 1.2, { metalness: 0 }));
     bed.rotation.x = -Math.PI / 2; bed.position.set(tx, 0.012, tz); bed.receiveShadow = true; scene.add(mark(bed));
@@ -507,11 +507,11 @@ export function startCase(root, { rec } = {}) {
     const barkM = tiled("bark_platanus", 0.6, 3, { metalness: 0 });
     const p0 = new THREE.Vector3(tx - 0.2, yB - 1.3, tz - 0.15), p1 = new THREE.Vector3(1.2, yB - 0.25, zB + 0.25), p2 = S.breakAt.clone();
     const curve = new THREE.QuadraticBezierCurve3(p0, p1, p2);
-    const branch = new THREE.Mesh(taperTube(curve, 0.075, 0.03), barkM); branch.castShadow = true; scene.add(mark(branch));
+    const branch = new THREE.Mesh(taperTube(curve, 0.075, 0.03), barkM); branch.castShadow = true; scene.add(mark(branch, "a branch in the tree"));
     // the broken end: pale torn wood, and soil smeared on the top of it
     const dir = curve.getTangent(1).normalize();
     const stub = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.07, 7, 1, true), plain(0xd9c49a, { roughness: 0.95, side: THREE.DoubleSide }));
-    stub.position.copy(p2).addScaledVector(dir, 0.03); stub.quaternion.setFromUnitVectors(UP, dir); scene.add(mark(stub));
+    stub.position.copy(p2).addScaledVector(dir, 0.03); stub.quaternion.setFromUnitVectors(UP, dir); scene.add(mark(stub, "the freshly broken end of the branch"));
     const smear = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 6), plain(0x3e2a1c, { roughness: 1 }));
     smear.scale.set(0.045, 0.012, 0.07); smear.position.copy(p2).addScaledVector(dir, -0.06).add(new THREE.Vector3(0, 0.03, 0)); smear.lookAt(p2.clone().add(dir)); scene.add(smear);
     // twigs with leaves along the branch, so it looks like part of the tree
@@ -521,7 +521,7 @@ export function startCase(root, { rec } = {}) {
     }
     // what came down: a broken twig and fresh green leaves on the ground below
     const twigCurve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(0, 0.03, 0), new THREE.Vector3(0.3, 0.06, 0.1), new THREE.Vector3(0.62, 0.03, 0.05));
-    const twig = new THREE.Mesh(taperTube(twigCurve, 0.028, 0.008), barkM); twig.position.set(-0.4, 0, zB + 0.9); twig.rotation.y = 0.7; scene.add(mark(twig));
+    const twig = new THREE.Mesh(taperTube(twigCurve, 0.028, 0.008), barkM); twig.position.set(-0.4, 0, zB + 0.9); twig.rotation.y = 0.7; scene.add(mark(twig, "a broken twig on the ground"));
     if (S.leafMat) {
       for (let i = 0; i < 3; i++) { const c = leafCard(0.45); c.position.set(-0.4 + 0.2 * i, 0.06, zB + 0.95 + 0.1 * i); c.rotation.set(-Math.PI / 2 + 0.25, 0, R() * 6); scene.add(c); }
       for (let i = 0; i < 14; i++) {
@@ -550,24 +550,21 @@ export function startCase(root, { rec } = {}) {
   // ---------- other things in the courtyard (none of them matter to the case) ----------
   function props() {
     const car = place("covered_car", 8.6, 0, 10.5, 0.15); S.carPos = car.position.clone();
-    car.traverse((o) => { if (o.isMesh) measurable.push(o); });
+    car.traverse((o) => { if (o.isMesh) { measurable.push(o); o.userData.tag = "the parked car"; } });
     place("metal_trash_can", -7.4, 0, 1.0, 0, 0.7);
-    for (let i = 0; i < 7; i++) place("shrub_04", -12 + i * 1.9 + R() * 0.6, 0, 0.6 + R() * 0.3, R() * 6, 2.2);
-    // bicycle-free zone: a few crates and a pot near the door
     place("plastic_crate_01", -4.0, 0, 0.9, 0.3);
-    const p = pot(true); p.position.set(-0.9, 0, 0.7); scene.add(p);
     // benches along the far side, simple
     for (const x of [-6, 2]) {
       const b = new THREE.Group();
       const seat = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.06, 0.45), plain(0x7a5a3c, { roughness: 0.7 })); seat.position.y = 0.45;
       const legM = plain(0x5f6366, { metalness: 0.6, roughness: 0.4 });
       for (const lx of [-0.75, 0.75]) { const l = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.45, 0.4), legM); l.position.set(lx, 0.225, 0); b.add(l); }
-      b.add(seat); b.position.set(x, 0, 19.5); scene.add(shadow(b)); b.traverse((o) => { if (o.isMesh) measurable.push(o); });
+      b.add(seat); b.position.set(x, 0, 19.5); scene.add(shadow(b)); b.traverse((o) => { if (o.isMesh) { measurable.push(o); o.userData.tag = "a bench"; } });
     }
   }
 
-  // ---------- the tools: a laser rangefinder (right hand) and a tape measure (left hand) ----------
-  let ctrls = [], rangeCtrl = null, tapeCtrl = null;
+  // ---------- the tools: the radio with its laser rangefinder (left hand) and a tape measure (right hand) ----------
+  let ctrls = [], grips = [], rangeCtrl = null, tapeCtrl = null;   // rangeCtrl: the left hand (radio); tapeCtrl: the right
   const ray = new THREE.Raycaster(); ray.far = 60;
   const tmpM = new THREE.Matrix4(), tmpQ = new THREE.Quaternion();
   const T_ = {};
@@ -580,13 +577,9 @@ export function startCase(root, { rec } = {}) {
     t.needsUpdate = true;
   }
   function tools() {
-    // rangefinder: a yellow body with a small screen on top; the laser leaves from its front
-    const rf = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.03, 0.11), plain(0xe2b31c, { roughness: 0.55 })); body.position.z = -0.03; rf.add(body);
-    const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.004, 16), plain(0x111111, { roughness: 0.2 })); lens.rotation.x = Math.PI / 2; lens.position.set(0, 0, -0.087); rf.add(lens);
-    T_.rfScreen = screenTex(); showOn(T_.rfScreen, "– – –", "hold trigger, let go");
-    const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.04, 0.015), new THREE.MeshBasicMaterial({ map: T_.rfScreen.t })); scr.rotation.x = -Math.PI / 2 + 0.25; scr.position.set(0, 0.0155, -0.02); rf.add(scr);
-    T_.rf = rf;
+    // the radio (with the rangefinder's screen on it); the laser leaves from the controller's pointing end
+    T_.rfScreen = screenTex(); showOn(T_.rfScreen, "CH 1", "trigger: distance");
+    T_.rf = makeRadio();
     T_.laser = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]), new THREE.LineBasicMaterial({ color: 0xff2a2a, transparent: true, opacity: 0.6 }));
     T_.laser.visible = false; T_.laser.frustumCulled = false; scene.add(T_.laser);
     T_.dot = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 8), new THREE.MeshBasicMaterial({ color: 0xff2020 })); T_.dot.visible = false; scene.add(T_.dot);
@@ -616,14 +609,22 @@ export function startCase(root, { rec } = {}) {
       rig.add(c);
       return c;
     });
+    // the models sit in the controllers' grip spaces (where the hand holds them)
+    grips = [0, 1].map((i) => {
+      const g = renderer.xr.getControllerGrip(i);
+      g.addEventListener("connected", (e) => { g.userData.hand = e.data.handedness; assignTools(); });
+      g.addEventListener("disconnected", () => { g.userData.hand = null; assignTools(); });
+      rig.add(g); return g;
+    });
   }
   function assignTools() {
     const on = ctrls.filter((c) => c.userData.source);
-    rangeCtrl = on.find((c) => c.userData.hand === "right") || on.find((c) => c.userData.hand !== "left") || on[0] || null;
-    tapeCtrl = on.find((c) => c !== rangeCtrl) || null;
-    ctrls.forEach((c) => { c.remove(T_.rf); c.remove(T_.tm); });
-    if (rangeCtrl) rangeCtrl.add(T_.rf);
-    if (tapeCtrl) tapeCtrl.add(T_.tm);
+    rangeCtrl = on.find((c) => c.userData.hand === "left") || null;
+    tapeCtrl = on.find((c) => c.userData.hand === "right") || on.find((c) => c !== rangeCtrl) || null;
+    [...ctrls, ...grips].forEach((c) => { c.remove(T_.rf); c.remove(T_.tm); });
+    const gl = grips.find((g) => g.userData.hand === "left"), gr = grips.find((g) => g.userData.hand === "right");
+    if (gl) gl.add(T_.rf); else if (rangeCtrl) rangeCtrl.add(T_.rf);
+    if (gr) gr.add(T_.tm); else if (tapeCtrl) tapeCtrl.add(T_.tm);
   }
   function aim(c) {
     c.updateMatrixWorld(true);
@@ -636,13 +637,12 @@ export function startCase(root, { rec } = {}) {
   function selectStart(c) {
     const b = boardHit(c);
     if (b) { const id = b.object.userData.board.at(b.uv); if (id) pressBoard(b.object.userData.board, id); return; }
-    if (radioHit(c)) { if (radio.last && !radio.talking) speak(radio.last); return; }
     const ph = potHit(c); if (ph) { push.charge = { c, t: 0, pot: ph.object.userData.pot }; return; }
     if (c === rangeCtrl) { c.userData.laserOn = true; return; }
     if (c === tapeCtrl) {
       const h = surfaceHit(c); if (!h) return;
-      if (!T_.tapeA || T_.tapeB) { T_.tapeA = h.point.clone(); T_.tapeB = null; T_.hookA.position.copy(h.point); T_.hookA.visible = true; T_.tapeSprite.visible = false; }
-      else { T_.tapeB = h.point.clone(); const L = T_.tapeA.distanceTo(T_.tapeB); drawTape(T_.tapeA, T_.tapeB); if (L > 0.3) tut.ev.taped = true; log("tape", { m: +L.toFixed(2), a: T_.tapeA.toArray().map((v) => +v.toFixed(2)), b: T_.tapeB.toArray().map((v) => +v.toFixed(2)) }); }
+      if (!T_.tapeA || T_.tapeB) { T_.tapeA = h.point.clone(); T_.tapeAWhat = describe(h); T_.tapeB = null; T_.hookA.position.copy(h.point); T_.hookA.visible = true; T_.tapeSprite.visible = false; }
+      else { T_.tapeB = h.point.clone(); const L = T_.tapeA.distanceTo(T_.tapeB); drawTape(T_.tapeA, T_.tapeB); if (L > 0.3) tut.ev.taped = true; note_(P.meas, `tape ${L.toFixed(2)} m from ${T_.tapeAWhat} to ${describe(h)}`); log("tape", { m: +L.toFixed(2), a: T_.tapeA.toArray().map((v) => +v.toFixed(2)), b: T_.tapeB.toArray().map((v) => +v.toFixed(2)) }); }
     }
   }
   function selectEnd(c) {
@@ -652,8 +652,9 @@ export function startCase(root, { rec } = {}) {
     const h = surfaceHit(c);
     if (!h) { showOn(T_.rfScreen, "– – –", "no target"); return; }
     const front = new THREE.Vector3(0, 0, -0.087).applyMatrix4(c.matrixWorld), L = front.distanceTo(h.point);
-    showOn(T_.rfScreen, `${L.toFixed(2)} m`, "from the front"); tut.ev.ranged = true;
+    showOn(T_.rfScreen, `${L.toFixed(2)} m`, "laser distance"); tut.ev.ranged = true;
     log("rangefinder", { m: +L.toFixed(2), at: h.point.toArray().map((v) => +v.toFixed(2)) });
+    note_(P.meas, `laser ${L.toFixed(2)} m from the radio (held at ${front.y.toFixed(1)} m height) to ${describe(h)}`);
   }
   function drawTape(a, b) {
     const L = a.distanceTo(b);
@@ -800,7 +801,7 @@ export function startCase(root, { rec } = {}) {
       if (n !== lift.shown) { lift.shown = n; drawFloorSign(S.carSign, n, ar); drawFloorSign(S.landSign, n, ar); }
       if (f >= 1) {
         lift.level = lift.target; lift.target = 0; where = lift.level > 1 ? lift.level : 0;
-        drawFloorSign(S.carSign, lift.level); drawFloorSign(S.landSign, lift.level); lift.shown = 0;
+        drawFloorSign(S.carSign, lift.level); drawFloorSign(S.landSign, lift.level); lift.shown = 0; if (lift.level > 1) P.floors.add(lift.level);
         armRail();
         if (S.hum && S.hum.isPlaying) S.hum.stop();
         play("fx_ding", S.car, 0.8);
@@ -847,7 +848,7 @@ export function startCase(root, { rec } = {}) {
   const call = { floor: 0 };
   async function callFlat(n) {
     if (call.floor) return;
-    call.floor = n; B_.intercom.redraw(); log("call", { floor: n });
+    call.floor = n; B_.intercom.redraw(); log("call", { floor: n }); if (!P.calls.includes(n)) P.calls.push(n);
     const at = B_.intercom.mesh, line = said[n];
     for (let i = 0; i < (line ? 2 : 4); i++) await playWait("fx_ring", at, 0.5);
     if (line) await speak([line], { via: at, who: `Floor ${n}` });
@@ -882,30 +883,54 @@ export function startCase(root, { rec } = {}) {
   }
   const play = (id, at, vol) => { playWait(id, at, vol); };
 
-  // ---------- the radio on your chest, and the words of whoever is speaking ----------
-  const radio = { obj: null, led: null, screen: null, held: null, talking: false, last: null, pick: null, holdT: 0, stickReady: true, choice: 0 };
+  // ---------- the radio in your left hand, and the words of whoever is speaking ----------
+  // The left controller is the radio. Hold its side button (the grip, under the middle finger) to talk; let go to send.
+  // What you said goes to /api/radio (speech to words, Control's answer, words to speech, on Workers AI), and Control
+  // answers over the radio. Control also calls in by itself when it has been quiet for a while. The radio has a laser
+  // rangefinder: the left trigger, its reading on the radio's screen.
+  const radio = { obj: null, led: null, ptt: null, hintG: null, hint: true, talking: false, rec: false, wantRec: false, busy: false, mr: null, chunks: [], stream: null, history: [], quiet: 0, checkins: 0, bothT: 0 };
+  /** The radio, shaped to sit in the hand like the controller it replaces: a handset, its top leaning forward. */
+  function makeRadio() {
+    const o = new THREE.Group(), tilt = new THREE.Group(); tilt.rotation.x = -0.62; o.add(tilt);
+    const black = plain(0x1d1f21, { roughness: 0.6 }), rubber = plain(0x2a2c2e, { roughness: 0.95 });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.15, 0.034), black); body.position.set(0, 0.045, 0.004);
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.07, 0.038), rubber); grip.position.set(0, 0.005, 0.004);
+    const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.009, 0.085, 10), plain(0x111111)); ant.position.set(0.016, 0.16, 0.0);
+    const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.014, 14), plain(0x3a3d40)); knob.position.set(-0.014, 0.127, 0.0);
+    radio.led = new THREE.Mesh(new THREE.SphereGeometry(0.0045, 10, 8), new THREE.MeshBasicMaterial({ color: 0x1f3a24 })); radio.led.position.set(-0.02, 0.112, 0.0215);
+    const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.046, 0.024), new THREE.MeshBasicMaterial({ map: T_.rfScreen.t })); scr.position.set(0, 0.088, 0.0215);
+    const grille = new THREE.Mesh(new THREE.PlaneGeometry(0.044, 0.038), plain(0x111314, { roughness: 1 })); grille.position.set(0, 0.04, 0.0215);
+    for (let i = 0; i < 6; i++) { const s = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.002, 0.001), plain(0x3a3d40)); s.position.set(0, 0.025 + i * 0.006, 0.0222); tilt.add(s); }
+    // the talk button on the side, where the middle finger presses the controller's grip button
+    radio.ptt = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.04, 0.02), new THREE.MeshStandardMaterial({ color: 0xff8a1f, emissive: 0x000000, roughness: 0.5 }));
+    radio.ptt.position.set(0.031, 0.03, -0.004);
+    const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.006, 12), new THREE.MeshBasicMaterial({ color: 0xff3030 })); lens.position.set(-0.016, 0.121, -0.012); lens.rotation.x = Math.PI / 2;
+    tilt.add(body, grip, ant, knob, radio.led, scr, grille, radio.ptt, lens);
+    // the hint: an arrow pressing on the talk button, and its label
+    const hg = new THREE.Group(); hg.position.copy(radio.ptt.position);
+    const am = new THREE.MeshBasicMaterial({ color: 0xffb347, depthTest: false });
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.003, 0.035, 8), am); shaft.rotation.z = Math.PI / 2; shaft.position.x = 0.04;
+    const head = new THREE.Mesh(new THREE.ConeGeometry(0.008, 0.016, 12), am); head.rotation.z = Math.PI / 2; head.position.x = 0.016;
+    shaft.renderOrder = head.renderOrder = 8;
+    const s = screenTex(384, 80), { g, cv, t } = s;
+    g.fillStyle = "rgba(255,206,120,0.95)"; g.beginPath(); g.roundRect(0, 0, cv.width, cv.height, 26); g.fill();
+    g.fillStyle = "#1a1a1a"; g.font = "600 34px -apple-system, Arial"; g.textAlign = "center"; g.fillText("Hold the side button: talk", cv.width / 2, 52); t.needsUpdate = true;
+    const lab = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false })); lab.scale.set(0.12, 0.025, 1); lab.position.set(0.08, 0.04, 0); lab.renderOrder = 8;
+    const arrow = new THREE.Group(); arrow.add(shaft, head); hg.add(arrow, lab); hg.userData.arrow = arrow; tilt.add(hg); radio.hintG = hg;
+    radio.obj = o;
+    return o;
+  }
+  function radioScreen(mode) {
+    if (mode === "talk") showOn(T_.rfScreen, "TALK ●", "let go to send");
+    else if (mode === "wait") showOn(T_.rfScreen, "· · ·", "control");
+    else if (mode === "rx") showOn(T_.rfScreen, "RX ))", "control");
+    else if (mode === "ch") showOn(T_.rfScreen, "CH 1", "trigger: distance");
+  }
   function buildRadio() {
-    const o = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.11, 0.035), plain(0x1d1f21, { roughness: 0.6 }));
-    const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.008, 0.07, 8), plain(0x111111)); ant.position.set(0.017, 0.09, 0);
-    radio.led = new THREE.Mesh(new THREE.SphereGeometry(0.005, 10, 8), new THREE.MeshBasicMaterial({ color: 0x1f3a24 })); radio.led.position.set(-0.018, 0.047, 0.018);
-    const grille = new THREE.Mesh(new THREE.PlaneGeometry(0.044, 0.035), plain(0x2c2f31, { roughness: 1 })); grille.position.set(0, -0.03, 0.0176);
-    radio.screen = screenTex(192, 96);
-    const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.042, 0.021), new THREE.MeshBasicMaterial({ map: radio.screen.t })); scr.position.set(0, 0.02, 0.0176);
-    o.add(body, ant, radio.led, grille, scr);
-    radio.pick = body; radio.obj = o; o.visible = false; scene.add(o);
-    radioScreen();
     // the words, low in front of you
     S.sub = screenTex(1024, 200);
     S.subMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.14), new THREE.MeshBasicMaterial({ map: S.sub.t, transparent: true, depthTest: false }));
     S.subMesh.renderOrder = 9; S.subMesh.visible = false; scene.add(S.subMesh);
-  }
-  function radioScreen() {
-    const { g, cv, t } = radio.screen;
-    g.fillStyle = "#1a2a1f"; g.fillRect(0, 0, cv.width, cv.height); g.fillStyle = "#b8f5c8"; g.textAlign = "center";
-    if (radio.held && tut.phase === "case") { g.font = "600 30px ui-monospace, Menlo, monospace"; g.fillText("REPORT FLOOR", 96, 34); g.font = "700 44px ui-monospace, Menlo, monospace"; g.fillText(radio.choice ? `▲ ${radio.choice} ▼` : "▲ – ▼", 96, 82); }
-    else { g.font = "600 40px ui-monospace, Menlo, monospace"; g.fillText(radio.talking ? "RX ))" : "CH 1", 96, 62); }
-    t.needsUpdate = true;
   }
   function showSub(who, text, hold = 0) {
     const { g, cv, t } = S.sub;
@@ -918,7 +943,7 @@ export function startCase(root, { rec } = {}) {
     g.fillText(line, 30, y); t.needsUpdate = true;
     S.subMesh.visible = renderer.xr.isPresenting; S.subUntil = hold ? performance.now() / 1000 + hold : Infinity;
   }
-  /** Say some lines one after another: over the radio (via: "radio") or from an object in the scene. */
+  /** Say some recorded lines one after another: over the radio (via: "radio") or from an object in the scene. */
   let speakQ = Promise.resolve(), speakGen = 0;
   function speak(ids, { via = "radio", who = "Control" } = {}) {
     const gen = speakGen;
@@ -926,65 +951,170 @@ export function startCase(root, { rec } = {}) {
       await audioReady;
       if (gen !== speakGen) return;
       const isRadio = via === "radio";
-      if (isRadio) { radio.talking = true; radioScreen(); radio.last = ids; await playWait("fx_squelch", null, 0.5); }
+      if (isRadio) { radio.talking = true; radioScreen("rx"); await playWait("fx_squelch", null, 0.5); }
       for (const id of ids) {
         if (gen !== speakGen) break;
-        showSub(isRadio ? "Control (radio)" : who, ids.length > 2 && ids[0] === "c_copy" ? ids.map((i) => LINES[i] || "").join(" ") : LINES[id] || "");
+        showSub(isRadio ? "Control (radio)" : who, LINES[id] || "");
         await playWait(id, isRadio ? null : via, isRadio ? 0.9 : 1);
       }
-      if (isRadio) { await playWait("fx_squelch", null, 0.4); radio.talking = false; radioScreen(); }
+      if (isRadio) { await playWait("fx_squelch", null, 0.4); radio.talking = false; radioScreen("ch"); }
       S.subUntil = performance.now() / 1000 + 2.5;
     });
     return speakQ;
   }
-  function hush() { speakGen++; speakQ = Promise.resolve(); radio.talking = false; radioScreen(); }
-  const radioHit = (c) => { if (!radio.obj.visible || radio.held) return null; aim(c); ray.far = 1.5; const h = ray.intersectObject(radio.pick, false)[0]; ray.far = 60; return h || null; };
-  const yawQ = new THREE.Quaternion(), eyeQ = new THREE.Quaternion(), eye = new THREE.Vector3(), look = new THREE.Vector3();
+  function hush() { speakGen++; speakQ = Promise.resolve(); radio.talking = false; radioScreen("ch"); }
+  /** Control's own answer, as it came back from /api/radio (MP3 in base64), through a radio-like filter. */
+  function sayReply(b64, text) {
+    const gen = speakGen;
+    speakQ = speakQ.then(async () => {
+      if (gen !== speakGen) return;
+      radio.talking = true; radioScreen("rx"); await playWait("fx_squelch", null, 0.5);
+      showSub("Control (radio)", text);
+      let ok = false;
+      if (b64 && listener.context.state === "running") {
+        try {
+          const bin = atob(b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+          const buffer = await listener.context.decodeAudioData(u.buffer);
+          await new Promise((res) => {
+            const a = new THREE.Audio(listener), ctx = listener.context;
+            const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 320;
+            const lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 3300;
+            a.setBuffer(buffer); a.setFilters([hp, lp]); a.setVolume(1.1); a.onEnded = () => { a.isPlaying = false; res(); }; a.play();
+          });
+          ok = true;
+        } catch (e) { /* show the words only */ }
+      }
+      if (!ok) await new Promise((r) => setTimeout(r, 1200 + text.length * 55));
+      await playWait("fx_squelch", null, 0.4); radio.talking = false; radioScreen("ch");
+      S.subUntil = performance.now() / 1000 + 3;
+    });
+    return speakQ;
+  }
+
+  // the microphone: asked for once, on the page before VR (or at the first press of the talk button)
+  async function micStream() {
+    if (radio.stream) return radio.stream;
+    try { radio.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } }); }
+    catch (e) { radio.stream = null; }
+    return radio.stream;
+  }
+  async function startRec() {
+    radio.wantRec = true;
+    const s = await micStream();
+    if (!radio.wantRec) return;
+    if (!s || typeof MediaRecorder === "undefined") { showSub("Radio", "(No microphone. Allow the microphone for this page, then try again.)", 4); return; }
+    const mt = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"].find((m) => MediaRecorder.isTypeSupported(m)) || "";
+    radio.chunks = []; radio.mr = new MediaRecorder(s, mt ? { mimeType: mt } : undefined);
+    radio.mr.ondataavailable = (e) => { if (e.data && e.data.size) radio.chunks.push(e.data); };
+    radio.mr.start(); radio.rec = true; radio.recT0 = performance.now(); radioScreen("talk");
+  }
+  function stopRec() {
+    radio.wantRec = false;
+    return new Promise((res) => {
+      const mr = radio.mr; radio.rec = false;
+      if (!mr || mr.state !== "recording") { res(null); return; }
+      mr.onstop = () => res(new Blob(radio.chunks, { type: mr.mimeType || "audio/webm" })); mr.stop();
+    });
+  }
+  const blobB64 = (b) => new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1] || ""); r.readAsDataURL(b); });
+
+  // what the student has done, told to Control so that it can react and nudge
+  const P = { meas: [], floors: new Set(), pushes: [], calls: [], reports: [], t0: 0 };
+  const note_ = (arr, s, n = 8) => { arr.push(s); while (arr.length > n) arr.shift(); };
+  function describe(h) {
+    if (!h) return "nothing";
+    const tag = h.object.userData.tag; if (tag) return tag;
+    const p = h.point;
+    if (p.y < 0.05) {
+      if (Math.hypot(p.x - S.landing.x, p.z - S.landing.z) < 1.4) return "the ground by the broken pot";
+      if (Math.abs(p.z - EDGE) < 0.3 && Math.abs(p.x) < 1.8) return "the wet line under the middle balconies";
+      if (Math.abs(p.z - EDGE) < 0.3) return "a wet line under some other balconies";
+      if (Math.hypot(p.x - S.breakAt.x, p.z - S.breakAt.z) < 1.2) return "the ground under the broken branch";
+      return "the ground";
+    }
+    return `something ${p.y.toFixed(1)} m up`;
+  }
+  function whereNow() {
+    camera.getWorldPosition(eye);
+    if (lift.state === "moving") return "in the lift, riding";
+    const inLift = eye.z < -0.05;
+    if (lift.level === 1) return inLift ? "in the lift, ground floor" : "in the courtyard";
+    return inLift ? `in the lift at floor ${lift.level}` : `on the balcony of floor ${lift.level}, middle column`;
+  }
+  function progressText() {
+    const min = P.t0 ? Math.round((performance.now() - P.t0) / 6000) / 10 : 0;
+    return [`${min} minutes into the case`,
+      P.meas.length ? `measurements: ${P.meas.join("; ")}` : "no measurements yet",
+      P.floors.size ? `balconies visited: floors ${[...P.floors].join(", ")}` : "has not been up to the balconies",
+      P.pushes.length ? `test pushes: ${P.pushes.join("; ")}` : "",
+      P.calls.length ? `flats called on the intercom: ${P.calls.join(", ")}` : "",
+      P.reports.length ? `floors reported so far: ${P.reports.join(", ")}` : ""].filter(Boolean).join(". ");
+  }
+  async function askControl({ blob = null, checkin = false } = {}) {
+    if (radio.busy) return;
+    radio.busy = true; radio.quiet = 0; radioScreen("wait");
+    try {
+      let audio = "";
+      if (blob) { if (blob.size < 1500) { radio.busy = false; radioScreen("ch"); showSub("Radio", "(Too short. Hold the side button while you talk.)", 3); return; } audio = await blobB64(blob); }
+      const r = await fetch("/api/radio", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ audio, checkin, history: radio.history.slice(-8), where: whereNow(), progress: progressText() }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || r.status);
+      if (j.heard) { radio.history.push({ role: "user", content: j.heard }); log("radio out", { text: j.heard }); showSub("You (radio)", j.heard, 2); }
+      if (j.reply) { radio.history.push({ role: "assistant", content: j.reply }); log("radio in", { text: j.reply, checkin }); }
+      if (j.floor) { P.reports.push(j.floor); log("report", { floor: j.floor, right: j.floor === C.floor }); }
+      if (blob && j.heard) radio.hint = false;
+      if (j.reply) { if (j.heard) await new Promise((res) => setTimeout(res, 900)); sayReply(j.audio, j.reply); }
+    } catch (e) {
+      showSub("Radio", "(Static. The radio could not get through. Try again.)", 3); radioScreen("ch");
+    }
+    radio.busy = false; radio.quiet = 0;
+  }
+  function squeezeStart(c) {
+    c.userData.squeezing = true;
+    if (c !== rangeCtrl) return;                 // the talk button is on the left hand (the radio)
+    if (tut.phase === "opening") return;
+    play("fx_squelch", null, 0.3);
+    if (tut.phase === "case") startRec(); else radioScreen("talk");
+  }
+  async function squeezeEnd(c) {
+    c.userData.squeezing = false;
+    if (c !== rangeCtrl) return;
+    play("fx_squelch", null, 0.3);
+    if (tut.phase === "tutorial") { tut.ev.talked = true; radio.hint = false; radioScreen("ch"); return; }
+    if (tut.phase !== "case") { radioScreen("ch"); return; }
+    const blob = await stopRec();
+    if (blob) askControl({ blob }); else radioScreen("ch");
+  }
+  /** Every frame in VR: Control calls in when it has been quiet for a while; the hint on the radio. */
+  function stepRadio(dt) {
+    if (tut.phase === "case" && !radio.busy && !radio.rec && !radio.talking && lift.state === "idle" && !cine.on) {
+      radio.quiet += dt;
+      const due = radio.checkins === 0 ? 70 : 100;
+      if (radio.quiet > due) { radio.checkins++; radio.quiet = 0; askControl({ checkin: true }); if (!radio.history.some((m) => m.role === "user")) radio.hint = true; }
+    }
+    const show = radio.hint && (tut.phase === "case" || (tut.phase === "tutorial" && STEPS[tut.i] && STEPS[tut.i].line === "c_talk"));
+    radio.hintG.visible = show;
+    const k = 0.5 + 0.5 * Math.sin(performance.now() / 180);
+    radio.ptt.material.emissive.setRGB(show || radio.rec ? 0.9 * k + 0.1 : 0, show || radio.rec ? 0.4 * k : 0, 0);
+    if (show) radio.hintG.userData.arrow.position.x = 0.006 * Math.sin(performance.now() / 160);
+  }
+  const yawQ = new THREE.Quaternion(), eye = new THREE.Vector3(), look = new THREE.Vector3();
   let bodyYaw = null;
   function placeRadio(dt) {
     camera.getWorldPosition(eye); camera.getWorldDirection(look);
     const yaw = Math.atan2(-look.x, -look.z);
     if (bodyYaw === null) bodyYaw = yaw;
     let d = yaw - bodyYaw; d = Math.atan2(Math.sin(d), Math.cos(d));
-    if (Math.abs(d) > 0.6) bodyYaw += d - Math.sign(d) * 0.6;           // the body follows the head only when it turns far
+    if (Math.abs(d) > 0.6) bodyYaw += d - Math.sign(d) * 0.6;
     bodyYaw += d * Math.min(1, dt * 1.5);
     yawQ.setFromAxisAngle(UP, bodyYaw);
-    if (radio.held) {
-      const c = radio.held; c.updateMatrixWorld(true);
-      radio.obj.position.setFromMatrixPosition(c.matrixWorld).add(new THREE.Vector3(0, 0.07, -0.02).applyQuaternion(c.getWorldQuaternion(eyeQ)));
-      radio.obj.quaternion.copy(eyeQ);
-    } else {
-      radio.obj.position.copy(eye).add(new THREE.Vector3(-0.17, -0.4, -0.3).applyQuaternion(yawQ));
-      radio.obj.quaternion.copy(yawQ).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.75, 0.25, 0)));
-    }
-    radio.led.material.color.setHex(radio.talking && (performance.now() % 500 < 280) ? 0x3dff6e : 0x1f3a24);
+    const blink = performance.now() % 500 < 280;
+    radio.led.material.color.setHex(radio.rec ? 0xff3030 : radio.busy ? (blink ? 0xffb02e : 0x3a2a10) : radio.talking && blink ? 0x3dff6e : 0x1f3a24);
     // the words: low, in front of the body
     if (S.subMesh.visible) {
       S.subMesh.position.copy(eye).add(new THREE.Vector3(0, -0.3, -0.85).applyQuaternion(yawQ)); S.subMesh.lookAt(eye);
       if (performance.now() / 1000 > S.subUntil) S.subMesh.visible = false;
     }
-  }
-  function squeezeStart(c) {
-    if (!radio.obj.visible) return;
-    if (ctrls.every((k) => !k.userData.source || k.userData.squeezing)) radio.bothT = 0;
-    c.userData.squeezing = true;
-    if (!radio.held) { radio.held = c; radio.choice = 0; radioScreen(); play("fx_squelch", null, 0.3); }
-  }
-  function squeezeEnd(c) {
-    c.userData.squeezing = false;
-    if (radio.held !== c) return;
-    radio.held = null; radioScreen(); play("fx_squelch", null, 0.3);
-    if (tut.phase === "tutorial") tut.ev.talked = true;
-    else if (tut.phase === "case" && radio.choice) {
-      const n = radio.choice; log("report", { floor: n, right: n === C.floor });
-      hush(); speak(["c_copy", `n${n}`, "c_logged"]);
-    }
-  }
-  function radioStick(dt) {
-    if (!radio.held || tut.phase !== "case") return;
-    const st = stick(radio.held)[1];
-    if (Math.abs(st) > 0.6 && radio.stickReady) { radio.stickReady = false; radio.choice = Math.max(2, Math.min(NF, (radio.choice || 5) + (st < 0 ? 1 : -1))); radioScreen(); }
-    else if (Math.abs(st) < 0.3) radio.stickReady = true;
   }
 
   // ---------- the opening: a 3D shot of the scene, about 11 seconds, before anything else ----------
@@ -1071,13 +1201,13 @@ export function startCase(root, { rec } = {}) {
   // ---------- the tutorial: control checks your kit over the radio before giving you the case ----------
   const tut = { phase: "off", i: -1, ev: {}, lookT: 0, t: 0, labels: [] };
   const STEPS = [
-    { line: "c_look", done: (dt) => { camera.getWorldDirection(look); tut.lookT = look.y < -0.5 ? tut.lookT + dt : 0; return tut.lookT > 0.4; } },
+    { line: "c_look", done: (dt) => { if (!T_.rf.parent) return false; camera.getWorldPosition(eye); camera.getWorldDirection(look); const p = new THREE.Vector3().setFromMatrixPosition(T_.rf.matrixWorld).sub(eye); tut.lookT = p.length() < 1 && look.angleTo(p) < 0.5 ? tut.lookT + dt : 0; return tut.lookT > 0.4; } },
     { line: "c_walk", label: ["left", "Left stick: walk"], done: () => { camera.getWorldPosition(eye); return Math.hypot(eye.x - S.cone.x, eye.z - S.cone.z) < 1.2; } },
     { line: "c_turn", label: ["right", "Right stick left or right: turn"], done: () => { if (!tut.ev.turned) return false; camera.getWorldPosition(eye); camera.getWorldDirection(look); const a = Math.atan2(S.carPos.x - eye.x, S.carPos.z - eye.z) - Math.atan2(look.x, look.z); return Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) < 0.7; } },
     { line: "c_jump", label: ["right", "Right stick forward: aim. Let go: jump"], done: () => tut.ev.jumped },
-    { line: "c_range", label: ["right", "Trigger: hold to aim, let go to measure"], done: () => tut.ev.ranged },
-    { line: "c_tape", label: ["left", "Trigger: one end, then the other end"], done: () => tut.ev.taped },
-    { line: "c_talk", label: ["both", "Grip: lift the radio. Let go: send"], done: () => tut.ev.talked },
+    { line: "c_range", label: ["left", "Trigger: hold to aim, let go to measure"], done: () => tut.ev.ranged },
+    { line: "c_tape", label: ["right", "Trigger: one end, then the other end"], done: () => tut.ev.taped },
+    { line: "c_talk", done: () => tut.ev.talked },
   ];
   function startTutorial() {
     if (qs.has("skip")) { briefing(); return; }
@@ -1110,7 +1240,7 @@ export function startCase(root, { rec } = {}) {
     setLabels(null); tut.phase = "brief";
     log("tutorial", { step: "brief" });
     tut.phase = "case";                 // the floor can be reported from now on
-    speak([...(tut.seenOpening ? [] : ["c_brief1"]), "c_brief2", "c_brief3", "c_repeat_hint"]);
+    speak([...(tut.seenOpening ? [] : ["c_brief1"]), "c_brief2", "c_brief3"]).then(() => { P.t0 = P.t0 || performance.now(); radio.quiet = 0; });
   }
   function bothGrips(dt) {
     if (ctrls.filter((c) => c.userData.source).length === 2 && ctrls.every((c) => !c.userData.source || c.userData.squeezing)) {
@@ -1124,7 +1254,7 @@ export function startCase(root, { rec } = {}) {
     tut.labels = [];
     if (!lb) return;
     const [hand, text] = lb;
-    const targets = hand === "both" ? ctrls.filter((c) => c.userData.source) : [hand === "left" ? (tapeCtrl || ctrls[1]) : (rangeCtrl || ctrls[0])];
+    const targets = hand === "both" ? ctrls.filter((c) => c.userData.source) : [hand === "left" ? rangeCtrl : tapeCtrl];
     for (const c of targets) {
       if (!c) continue;
       const s = screenTex(512, 96), { g, cv, t } = s;
@@ -1222,6 +1352,7 @@ export function startCase(root, { rec } = {}) {
       const spill = new THREE.Mesh(new THREE.CircleGeometry(0.16, 18), new THREE.MeshStandardMaterial({ color: 0x4a3526, roughness: 1, transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
       spill.rotation.x = -Math.PI / 2; spill.scale.set(1, 1.6, 1); spill.position.set(f.x, 0.006, zl + 0.2); scene.add(spill);
       evidenceFlag(new THREE.Vector3(f.x + 0.12, 0, zl + 0.08), "Test", `Floor ${f.floor} · ${f.v.toFixed(1)} m/s`);
+      note_(P.pushes, `a pot from floor ${f.floor} at ${f.v.toFixed(1)} m/s landed ${(zl - EDGE).toFixed(1)} m out from the balcony edge`, 6);
       push.flying = null;
     } else {
       f.p.position.set(f.x, y, z); f.p.rotation.x += dt * 2.5;
@@ -1358,8 +1489,7 @@ export function startCase(root, { rec } = {}) {
     rig.position.x += best[0] - head.x; rig.position.z += best[1] - head.z;
   }
   function locomotion(dt) {
-    const lc = tapeCtrl || ctrls.find((c) => c.userData.hand === "left");
-    const L = lc && lc === radio.held ? [0, 0] : stick(lc), Rs = rangeCtrl && rangeCtrl === radio.held ? [0, 0] : stick(rangeCtrl);
+    const L = stick(rangeCtrl), Rs = stick(tapeCtrl);   // left stick walks, right stick turns and jumps
     let moving = false;
     camera.getWorldPosition(head); camera.getWorldDirection(fwd); fwd.y = 0;
     if (fwd.lengthSq() < 1e-6) fwd.set(0, 0, -1); fwd.normalize(); right.crossVectors(fwd, UP);
@@ -1370,13 +1500,20 @@ export function startCase(root, { rec } = {}) {
       moving = true;
     }
     keepInside();
-    // right stick: sideways turns in 30° steps; forwards aims a jump, letting go jumps (in the courtyard)
-    camera.getWorldPosition(head);
-    const inYard = lift.level === 1 && head.z > YARD.z0 - 0.01;
-    if (inYard && rangeCtrl && Rs[1] < -0.6) { telAim = true; aimTeleport(rangeCtrl); }
+    // right stick: sideways turns in 30° steps; forwards aims a jump, letting go jumps: onto the ground, into the lift,
+    // or onto a balcony of the middle column (point at it); the lift quietly follows to the floor you land on
+    const canJump = lift.state === "idle" && tapeCtrl;
+    if (canJump && Rs[1] < -0.6) { telAim = true; aimTeleport(tapeCtrl); }
     else if (telAim && Rs[1] > -0.3) {
       telAim = false; telLine.visible = telMark.visible = false;
-      if (telMark.userData.ok) { camera.getWorldPosition(head); rig.position.x += telTarget.x - head.x; rig.position.z += telTarget.z - head.z; comfort = 0.8; tut.ev.jumped = true; log("jump"); }
+      if (telMark.userData.ok) {
+        const n = telMark.userData.level;
+        if (n !== lift.level) goTo(n);
+        camera.getWorldPosition(head);
+        rig.position.x += telTarget.x - head.x; rig.position.z += telTarget.z - head.z; rig.position.y = levelY(n);
+        comfort = 0.8; tut.ev.jumped = true; log("jump", { floor: n });
+        if (n > 1) P.floors.add(n);
+      }
     }
     if (Math.abs(Rs[0]) > 0.7 && turnReady && !telAim) {
       turnReady = false;
@@ -1388,18 +1525,42 @@ export function startCase(root, { rec } = {}) {
     comfort = moving ? Math.min(1, comfort + dt * 6) : Math.max(0, comfort - dt * 3);
     rig.updateMatrixWorld(true);
   }
+  /** Where a jump lands: pointing at a balcony of the middle column lands on it; otherwise an arc down to a floor. */
+  const balconyBox = (n) => new THREE.Box3(new THREE.Vector3(-BW / 2 - 0.1, levelY(n) - 0.2, -0.05), new THREE.Vector3(BW / 2 + 0.1, levelY(n) + C.rail + 0.15, DEPTH + 0.15));
+  const inRect = (p, b) => p.x > b.x0 && p.x < b.x1 && p.z > b.z0 && p.z < b.z1;
+  const liftRects = () => [{ x0: -CAR.x + 0.2, x1: CAR.x - 0.2, z0: CAR.z0 + 0.2, z1: CAR.z1 - 0.15 }, { x0: -DOOR_W / 2 + 0.15, x1: DOOR_W / 2 - 0.15, z0: CAR.z1 - 0.3, z1: 0.45 }];
+  const balconyRect = { x0: -BW / 2 + 0.2, x1: BW / 2 - 0.2, z0: 0.2, z1: DEPTH - LEDGE - 0.05 };
   function aimTeleport(c) {
     aim(c);
-    const o = ray.ray.origin, v = ray.ray.direction.clone().multiplyScalar(8), pts = [];
-    let land = null;
-    for (let i = 0; i < 80; i++) {
-      const t = i * 0.03, p = new THREE.Vector3(o.x + v.x * t, o.y + v.y * t - 4.9 * t * t, o.z + v.z * t);
-      if (p.y <= 0) { land = p.setY(0.02); pts.push(land); break; }
-      pts.push(p);
+    const o = ray.ray.origin.clone(), dir = ray.ray.direction.clone();
+    let land = null, level = 0, pts = [];
+    // 1. a balcony straight ahead along the pointer
+    let best = Infinity;
+    for (let n = 2; n <= NF; n++) {
+      const hit = ray.ray.intersectBox(balconyBox(n), new THREE.Vector3());
+      if (hit) { const d = hit.distanceTo(o); if (d < best && d < 45) { best = d; level = n; land = new THREE.Vector3(Math.max(balconyRect.x0, Math.min(balconyRect.x1, hit.x)), levelY(n) + 0.02, (balconyRect.z0 + balconyRect.z1) / 2); } }
     }
-    telLine.geometry.dispose(); telLine.geometry = new THREE.BufferGeometry().setFromPoints(pts);
-    const b = YARD, ok = !!land && land.x > b.x0 && land.x < b.x1 && land.z > b.z0 && land.z < b.z1;
-    telMark.userData.ok = ok; telLine.visible = true; telMark.visible = !!land;
+    if (land) pts = [o, land.clone()];
+    else {
+      // 2. an arc down to a floor: the courtyard, the lift, or the balcony you are on
+      const floorY = levelY(lift.level), v = dir.multiplyScalar(8);
+      for (let i = 0; i < 120; i++) {
+        const t = i * 0.03, p = new THREE.Vector3(o.x + v.x * t, o.y + v.y * t - 4.9 * t * t, o.z + v.z * t);
+        if (p.z < -0.05 && !(Math.abs(p.x) < CAR.x && p.y < floorY + CAR.h && p.y > floorY - 0.1)) { pts.push(p); break; }   // hit the wall
+        // stepping down off a balcony: onto the courtyard below
+        const y0 = lift.level > 1 && !inRect(p, balconyRect) && p.z > DEPTH ? 0 : floorY;
+        if (p.y <= y0) {
+          const q = p.clone().setY(y0 + 0.02); pts.push(q);
+          if (y0 === 0 && inRect(q, YARD)) { land = q; level = 1; }
+          else if (y0 === floorY && (liftRects().some((r) => inRect(q, r)) || (lift.level > 1 ? inRect(q, balconyRect) : inRect(q, YARD)))) { land = q; level = lift.level; }
+          break;
+        }
+        pts.push(p);
+      }
+    }
+    telLine.geometry.dispose(); telLine.geometry = new THREE.BufferGeometry().setFromPoints(pts.length ? pts : [o, o]);
+    const ok = !!land;
+    telMark.userData.ok = ok; telMark.userData.level = level; telLine.visible = true; telMark.visible = ok;
     if (land) { telMark.position.copy(land); telTarget.copy(land); }
     telMark.material.color.setHex(ok ? 0x7fe3ff : 0xff6a5c); telLine.material.color.setHex(ok ? 0x7fe3ff : 0xff6a5c);
   }
@@ -1435,11 +1596,12 @@ export function startCase(root, { rec } = {}) {
     const supported = navigator.xr ? navigator.xr.isSessionSupported("immersive-vr").catch(() => false) : Promise.resolve(false);
     supported.then(async (ok) => {
       note.innerHTML = ok
-        ? `<p><b>Case ${seed}.</b> Clear a space, put the headset on, then start. Walk, or move with the left stick.</p><button type="button" class="btn v3-enter">Start VR</button>`
+        ? `<p><b>Case ${seed}.</b> Clear a space, put the headset on, allow the microphone (for the radio), then start.</p><button type="button" class="btn v3-enter">Start VR</button>`
         : `<p><b>This browser cannot open VR.</b> Open vr.phylab.uk/case/ in the browser of a VR headset (for example Meta Quest). Below is a preview of the courtyard: drag to turn it.</p>`;
       note.hidden = false;
       const b = note.querySelector(".v3-enter"); if (b) b.addEventListener("click", () => enter());
       if (!ok) return;
+      micStream();   // the radio needs the microphone: asked now, on the page, rather than inside VR
       if (await sessionGranted()) enter("handed on"); else offer();
     });
   }
@@ -1449,10 +1611,10 @@ export function startCase(root, { rec } = {}) {
     if (S) goTo(1);
     rig.position.set(START.x, 0, START.z); rig.rotation.set(0, 0, 0); bodyYaw = null;
     if (listener.context.state !== "running") listener.context.resume();
-    if (S) { radio.obj.visible = true; if (tut.phase === "off") setTimeout(startTutorial, 1500); }
+    if (S && tut.phase === "off") setTimeout(startTutorial, 1500);
   });
   renderer.xr.addEventListener("sessionend", () => {
-    if (S) { stopOpening(); goTo(1); radio.obj.visible = false; S.subMesh.visible = false; hush(); setLabels(null); if (tut.phase !== "case") { tut.phase = "off"; tut.seenOpening = false; } radio.held = null; }
+    if (S) { stopOpening(); goTo(1); S.subMesh.visible = false; hush(); setLabels(null); if (tut.phase !== "case") { tut.phase = "off"; tut.seenOpening = false; } stopRec(); }
     rig.position.set(0, 0, 0); rig.rotation.set(0, 0, 0); comfort = 0;
     controls.enabled = true; resetView(); log("exit"); offer();
   });
@@ -1470,7 +1632,7 @@ export function startCase(root, { rec } = {}) {
   renderer.setAnimationLoop(() => {
     const dt = Math.min(clock.getDelta(), 0.05), xr = renderer.xr.isPresenting;
     if (S) stepLift(dt);
-    if (xr && S) { locomotion(dt); renderer.xr.updateCamera(camera); placeVignette(); updateTools(); updatePush(dt); placeRadio(dt); radioStick(dt); stepTutorial(dt); }
+    if (xr && S) { locomotion(dt); renderer.xr.updateCamera(camera); placeVignette(); updateTools(); updatePush(dt); placeRadio(dt); stepRadio(dt); stepTutorial(dt); }
     else if (!xr && controls.enabled) controls.update();
     if (S) stepPush(dt);
     if (S) { stepOpening(dt); renderOpening(); }
