@@ -39,6 +39,14 @@ const SCHEMA = {
   required: ["reply", "reported_floor"],
 };
 
+/** The model sometimes returns its JSON as text, now and then slightly broken: take out the reply and the floor anyway. */
+function parseLoose(t) {
+  const m = t.match(/\{[\s\S]*\}/);
+  if (m) { try { return JSON.parse(m[0]); } catch (e) { /* fall through */ } }
+  const r = t.match(/"reply"\s*:\s*"((?:[^"\\]|\\.)*)/), f = t.match(/"reported_floor"\s*:\s*(\d+)/);
+  if (r) return { reply: r[1].replace(/\\"/g, '"').replace(/\\n/g, " "), reported_floor: f ? +f[1] : 0 };
+  return { reply: t.replace(/[{}"]/g, "").trim(), reported_floor: 0 };
+}
 const b64 = (buf) => {
   const u = new Uint8Array(buf); let s = "";
   for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
@@ -76,7 +84,7 @@ export async function radio(request, env) {
     try {
       const r = await env.AI.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast", { messages, max_tokens: 200, temperature: 0.4, response_format: { type: "json_schema", json_schema: SCHEMA } });
       let o = r && r.response;
-      if (typeof o === "string") { try { o = JSON.parse(o); } catch (e) { o = { reply: o, reported_floor: 0 }; } }
+      if (typeof o === "string") o = parseLoose(o);
       if (o && typeof o.reply === "string" && o.reply.trim()) reply = o.reply.trim().slice(0, 400);
       const f = parseInt(o && o.reported_floor, 10);
       floor = !checkin && f >= 2 && f <= 10 ? f : 0;
