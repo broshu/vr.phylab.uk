@@ -1,13 +1,13 @@
 // Counting people, not robots. A page opening is counted only when the page itself says so:
-// the Worker adds a tiny script to each HTML page; once the page has finished loading in a real browser, the script posts one
+// the Worker adds a tiny script to each HTML page; one second after the page has been read in a real browser (or when the visitor leaves, if sooner), the script posts one
 // small message to /__hit, and only then is one line written to the shared "visits" dataset (read by stats.phylab.uk).
 // Robots that only download the HTML never run the script. Robots that do run it mostly come from cloud-server networks,
 // so those are written with blob6 = "dc" and hidden by default. No IP address and no cookie are stored.
 // Columns: index1 = host name, blob1 = path, blob2 = country, blob3 = city, blob4 = device (headset / phone / tablet / desktop), blob5 = network name, blob6 = "ok" or "dc".
 const BOT_UA = /bot|crawl|spider|slurp|preview|curl|wget|headless|python|java\/|go-http|axios|node-fetch|monitor|uptime|scan|check/i;
-const SERVER_NETWORK = /amazon|aws|google (llc|cloud)|microsoft|azure|hetzner|ovh|digitalocean|linode|vultr|oracle|alibaba|tencent|huawei cloud|contabo|leaseweb|scaleway|choopa|m247|datacamp|hosting|cloud|datacenter|data center|server|vps|colo/i;
+const SERVER_NETWORK = /amazon|aws|google (llc|cloud)|microsoft|azure|hetzner|ovh|digitalocean|linode|vultr|oracle|alibaba|tencent|huawei cloud|contabo|leaseweb|scaleway|choopa|m247|datacamp|hosting|data ?cent(er|re)|vps|colocation/i;
 
-const SCRIPT = '<script>addEventListener("load",function(){setTimeout(function(){try{var k="hit:"+location.pathname;if(sessionStorage.getItem(k))return;sessionStorage.setItem(k,"1");navigator.sendBeacon("/__hit?p="+encodeURIComponent(location.pathname))}catch(e){}},2000)})</script>';
+const SCRIPT = '<script>(function(){var sent=0;function go(){if(sent)return;try{var k="hit:"+location.pathname;if(sessionStorage.getItem(k))return;sessionStorage.setItem(k,"1");sent=1;navigator.sendBeacon("/__hit?p="+encodeURIComponent(location.pathname))}catch(e){}}function arm(){setTimeout(go,1000)}if(document.readyState==="loading")addEventListener("DOMContentLoaded",arm);else arm();addEventListener("pagehide",go)})()</script>';
 
 // an HTML page that should carry the counting script (called for page requests only)
 export function withCounter(request, response) {
