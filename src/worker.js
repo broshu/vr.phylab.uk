@@ -24,7 +24,10 @@ export default {
     // a page was opened: write one line to Workers Logs (country and city come from Cloudflare, no cookie, no IP stored)
     if (!url.pathname.startsWith("/api/")) {
       const cf = request.cf || {};
-      console.log(JSON.stringify({ visit: url.pathname, country: cf.country, city: cf.city, device: /OculusBrowser|Quest/i.test(request.headers.get("User-Agent") || "") ? "headset" : "other" }));
+      const device = /OculusBrowser|Quest/i.test(request.headers.get("User-Agent") || "") ? "headset" : "other";
+      console.log(JSON.stringify({ visit: url.pathname, country: cf.country, city: cf.city, device }));
+      // the same visit in the shared dataset: index = site, blobs = path, country, city, device (no IP, no cookie)
+      try { env.VISITS?.writeDataPoint({ indexes: [url.hostname], blobs: [url.pathname, cf.country || "", cf.city || "", device], doubles: [1] }); } catch (e) { /* never block a page */ }
     }
     return env.ASSETS.fetch(request);
   },

@@ -23,5 +23,7 @@
   "routes": [
     { "pattern": "vr.phylab.uk", "custom_domain": true }
   ],
+  // every page opening is also written to the shared "visits" dataset, which stats.phylab.uk reads (90 days kept)
+  "analytics_engine_datasets": [{ "binding": "VISITS", "dataset": "visits" }],
   "observability": { "enabled": true }
 }
