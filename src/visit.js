@@ -5,7 +5,7 @@
 // so those are written with blob6 = "dc" and hidden by default. No IP address and no cookie are stored.
 // Columns: index1 = host name, blob1 = path, blob2 = country, blob3 = city, blob4 = device (headset / phone / tablet / desktop), blob5 = network name, blob6 = "ok" or "dc".
 const BOT_UA = /bot|crawl|spider|slurp|preview|curl|wget|headless|python|java\/|go-http|axios|node-fetch|monitor|uptime|scan|check/i;
-const SERVER_NETWORK = /amazon|aws|google (llc|cloud)|microsoft|azure|hetzner|ovh|digitalocean|linode|vultr|oracle|alibaba|tencent|huawei cloud|contabo|leaseweb|scaleway|choopa|m247|datacamp|hosting|data ?cent(er|re)|vps|colocation/i;
+const SERVER_NETWORK = /amazon|\baws\b|google (llc|cloud)|microsoft|azure|hetzner|\bovh|digitalocean|linode|vultr|oracle|alibaba|tencent|huawei cloud|contabo|leaseweb|scaleway|choopa|m247|datacamp|hosting|data ?cent(er|re)|\bvps\b|colocation/i;
 
 const SCRIPT = '<script>(function(){var sent=0;function go(){if(sent)return;try{var k="hit:"+location.pathname;if(sessionStorage.getItem(k))return;sessionStorage.setItem(k,"1");sent=1;navigator.sendBeacon("/__hit?p="+encodeURIComponent(location.pathname))}catch(e){}}function arm(){setTimeout(go,1000)}if(document.readyState==="loading")addEventListener("DOMContentLoaded",arm);else arm();addEventListener("pagehide",go)})()</script>';
 
