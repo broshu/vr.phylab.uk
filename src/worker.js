@@ -21,6 +21,11 @@ export default {
       return env.LOBBY.get(env.LOBBY.idFromName("duel")).fetch(request);
     }
     if (url.pathname === "/api/radio") return radio(request, env);
+    // a page was opened: write one line to Workers Logs (country and city come from Cloudflare, no cookie, no IP stored)
+    if (!url.pathname.startsWith("/api/")) {
+      const cf = request.cf || {};
+      console.log(JSON.stringify({ visit: url.pathname, country: cf.country, city: cf.city, device: /OculusBrowser|Quest/i.test(request.headers.get("User-Agent") || "") ? "headset" : "other" }));
+    }
     return env.ASSETS.fetch(request);
   },
 };
