@@ -9,6 +9,7 @@
 // a hit is reported by the player whose browser follows that charge (see public/duel.js), and is counted once.
 import { DurableObject } from "cloudflare:workers";
 import { radio } from "./radio.js";
+import { withCounter, hit } from "./visit.js";
 
 const TABLES = 6, HP = 5, COUNTDOWN = 3000, GRACE = 10000;
 const RELAY = new Set(["pose", "fire", "proj", "gone"]);
@@ -21,13 +22,12 @@ export default {
       return env.LOBBY.get(env.LOBBY.idFromName("duel")).fetch(request);
     }
     if (url.pathname === "/api/radio") return radio(request, env);
-    // a page was opened: write one line to Workers Logs (country and city come from Cloudflare, no cookie, no IP stored)
-    if (!url.pathname.startsWith("/api/") && !/bot|crawl|spider|slurp|preview|curl|wget/i.test(request.headers.get("User-Agent") || "")) {
+    if (url.pathname === "/__hit") return hit(request, env);
+    // a page was opened: log it in Workers Logs, and add the counting script that reports real browsers (see visit.js)
+    if (!url.pathname.startsWith("/api/")) {
       const cf = request.cf || {};
-      const device = /OculusBrowser|Quest/i.test(request.headers.get("User-Agent") || "") ? "headset" : "other";
-      console.log(JSON.stringify({ visit: url.pathname, country: cf.country, city: cf.city, device }));
-      // the same visit in the shared dataset: index = site, blobs = path, country, city, device (no IP, no cookie)
-      try { env.VISITS?.writeDataPoint({ indexes: [url.hostname], blobs: [url.pathname, cf.country || "", cf.city || "", device], doubles: [1] }); } catch (e) { /* never block a page */ }
+      console.log(JSON.stringify({ visit: url.pathname, country: cf.country, city: cf.city, network: cf.asOrganization }));
+      return withCounter(request, await env.ASSETS.fetch(request));
     }
     return env.ASSETS.fetch(request);
   },

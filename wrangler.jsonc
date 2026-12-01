@@ -10,7 +10,7 @@
     "binding": "ASSETS",
     "html_handling": "auto-trailing-slash",
     "not_found_handling": "404-page",
-    "run_worker_first": ["/api/*", "/", "/*/", "/*.html"]
+    "run_worker_first": ["/api/*", "/__hit", "/", "/*/", "/*.html"]
   },
   // Workers AI, for the radio of the flowerpot case (/api/radio: speech to words, Control's answer, words to speech)
   "ai": { "binding": "AI" },
