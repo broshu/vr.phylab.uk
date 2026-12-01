@@ -22,7 +22,7 @@ export default {
     }
     if (url.pathname === "/api/radio") return radio(request, env);
     // a page was opened: write one line to Workers Logs (country and city come from Cloudflare, no cookie, no IP stored)
-    if (!url.pathname.startsWith("/api/")) {
+    if (!url.pathname.startsWith("/api/") && !/bot|crawl|spider|slurp|preview|curl|wget/i.test(request.headers.get("User-Agent") || "")) {
       const cf = request.cf || {};
       const device = /OculusBrowser|Quest/i.test(request.headers.get("User-Agent") || "") ? "headset" : "other";
       console.log(JSON.stringify({ visit: url.pathname, country: cf.country, city: cf.city, device }));
