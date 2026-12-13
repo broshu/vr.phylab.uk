@@ -194,8 +194,9 @@ export class Lobby extends DurableObject {
 // ---------- Hammer throw ----------
 // One room for the whole site: only one student throws at a time, so nobody types a room code. The page in the headset
 // joins as "headset" (a newer headset takes over from an older one), the big-screen pages as "screen". The room passes
-// what the headset sends on to the screens, and keeps the lesson's throws so a screen opened later still shows them.
-const HAMMER_KEEP = 60, HAMMER_RELAY = new Set(["pose", "release", "throw"]);
+// what the headset sends on to the screens live, and keeps every throw: a short summary ("throws", the newest
+// HAMMER_KEEP) and its record frame by frame ("track:<time>"), which a screen asks for to replay that throw.
+const HAMMER_KEEP = 500, HAMMER_RELAY = new Set(["pose", "release"]);
 export class HammerRoom extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -217,9 +218,9 @@ export class HammerRoom extends DurableObject {
       this.sendTo(ws, { t: "hello", headset: !!this.headset, throws: this.throws });
     }
     ws.addEventListener("message", (e) => {
-      if (typeof e.data !== "string" || e.data.length > 32000) return;
+      if (typeof e.data !== "string" || e.data.length > 400000) return;
       let m; try { m = JSON.parse(e.data); } catch (err) { return; }
-      this.onMessage(ws, role, m, e.data);
+      this.onMessage(ws, role, m, e.data).catch(() => {});
     });
     const closed = () => {
       if (role === "headset" && this.headset === ws) { this.headset = null; this.toScreens({ t: "headset", on: false }); }
@@ -235,18 +236,24 @@ export class HammerRoom extends DurableObject {
 
   async onMessage(ws, role, m, raw) {
     if (role === "headset") {
-      if (ws !== this.headset || !HAMMER_RELAY.has(m.t)) return;
-      if (m.t !== "throw") { this.toScreens(raw); return; }
-      // keep the throw (without the ball's path, which only the moment of the release needs)
-      const { path, ...keep } = m;
-      keep.at = Date.now();
-      this.toScreens(keep);
-      this.throws = (await this.load()).concat(keep).slice(-HAMMER_KEEP);
+      if (ws !== this.headset) return;
+      if (HAMMER_RELAY.has(m.t)) { this.toScreens(raw); return; }
+      if (m.t !== "throw") return;
+      // keep the summary (without the path) and the record of the throw, then tell the screens
+      const { path, track, ...keep } = m;
+      let at = Date.now();
+      const list = await this.load();
+      if (list.length && list[list.length - 1].at >= at) at = list[list.length - 1].at + 1;
+      keep.at = at; keep.frames = Array.isArray(track) ? track.length : 0;
+      if (keep.frames) await this.ctx.storage.put(`track:${at}`, track);
+      this.throws = list.concat(keep);
+      const old = this.throws.length > HAMMER_KEEP ? this.throws.splice(0, this.throws.length - HAMMER_KEEP) : [];
       await this.ctx.storage.put("throws", this.throws);
-    } else if (m.t === "clear") {
-      this.throws = [];
-      await this.ctx.storage.put("throws", this.throws);
-      this.toScreens({ t: "cleared" });
+      if (old.length) await this.ctx.storage.delete(old.map((x) => `track:${x.at}`));
+      this.toScreens({ ...keep, t: "throw" });
+    } else if (m.t === "get") {                     // a screen asks for the record of one throw, to replay it
+      const at = Number(m.at);
+      this.sendTo(ws, { t: "track", at, track: (await this.ctx.storage.get(`track:${at}`)) || [] });
     }
   }
 }

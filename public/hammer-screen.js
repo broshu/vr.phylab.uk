@@ -1,216 +1,354 @@
 // vr.phylab.uk — Hammer throw, the big screen (/hammer/screen/).
 //
-// Open it on the classroom computer and project it. It joins the one hammer room by itself and draws, from directly
-// above, what the student in the headset is doing: the same stadium, the ball going round, the throw flying out.
-// Left: close up on the circle. Right: the whole field.
-// When the student lets go, the close-up stops at that moment and draws the ball's last turn, the circle through it,
-// the radius to the ball and the ball's velocity: the velocity points along the tangent, at 90° to the radius.
-// Every throw of the lesson stays on the screen, faintly, until someone presses Clear.
+// Open it on the classroom computer and project it. It joins the one hammer room by itself.
+// It opens on "Live": seen from directly above, a stand-in athlete does what the student in the headset is doing right
+// now (moved by the headset and the controller), swings the hammer and lets go, and the ball leaves a line behind it:
+// round and round while it is swung, then out after the release.
+// Every throw is kept with its record (the head, the hand and the ball, 30 times a second, from the swinging until the
+// ball lands). The list on the left shows the throws by time; pick one and it is replayed the same way, slower if you
+// like. Seen from above, gravity only changes the height, so the line after the release simply goes on along the
+// tangent of the circle: nothing is drawn for that, it is where the ball went.
+// "All throws today" puts every release and landing of the day on one field.
 import * as THREE from "/vendor/three/three.min.js";
 import * as P from "/hammer-physics.js";
-import { buildStadium } from "/hammer-scene.js";
+import { buildStadium, makeHammer } from "/hammer-scene.js";
 import { connect } from "/hammer-net.js";
 
-const NEAR = { cx: 0, cz: -0.4, half: 4.4 };     // the close-up: centre and half its height, in metres
-const FAR = { cx: 0, cz: -42, half: 52 };        // the field
-const INK = "#ffffff", BALL = "#ffd24a", HAND = "#7fd4ff", ARROW = "#ff5a4f", RADIUS = "#7fd4ff", PATH = "#ffffff";
+const SPIN = "rgba(255,255,255,0.92)", FLY = "#ffd24a", FLY_SOFT = "rgba(255,210,74,0.55)", BAD = "#ff8c82", INK = "#ffffff";
+const CLOSE = 3.4;                 // half the height of the view while the hammer is swung (m)
+const SPEEDS = [0.25, 0.5, 1];
+const HEAD = [0, 1.65, 0];
+
+// ---------- a frame of a throw's record ----------
+// [t, 0 swinging / 1 in the air, hand x y z, ball x y z, head x y z, the way the head faces (0: down the field)]
+const F = { t: 0, st: 1, h: 2, b: 5, e: 8, y: 11 };
+const v3 = (f, i) => [f[i], f[i + 1], f[i + 2]];
+export function frameAt(track, t) {
+  if (!track.length) return null;
+  if (t <= track[0][0]) return track[0];
+  const n = track.length;
+  if (t >= track[n - 1][0]) return track[n - 1];
+  let lo = 0, hi = n - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (track[m][0] <= t) lo = m; else hi = m; }
+  const a = track[lo], b = track[hi], k = (t - a[0]) / (b[0] - a[0] || 1);
+  if (a[F.st] !== b[F.st]) return k < 0.5 ? a : b;      // never blend across the release
+  const out = a.map((x, i) => x + (b[i] - x) * k);
+  let dy = b[F.y] - a[F.y]; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); out[F.y] = a[F.y] + dy * k;
+  out[F.st] = a[F.st];
+  return out;
+}
+const releaseIndex = (track) => { const i = track.findIndex((f) => f[F.st] === 1); return i < 0 ? track.length : i; };
+
+// ---------- the stand-in athlete ----------
+function makeAthlete() {
+  const g = new THREE.Group();
+  const lam = (c) => new THREE.MeshLambertMaterial({ color: c });
+  const shirt = lam(0x2f6fd6), skin = lam(0xe2b48c), dark = lam(0x2a2f3a);
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.56, 0.24), shirt);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.11, 20, 14), skin);
+  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.09, 0.1), dark);   // the headset, showing where the head faces
+  const legs = [0, 1].map(() => new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.065, 0.9, 10), dark));
+  const unit = new THREE.CylinderGeometry(0.045, 0.04, 1, 10);
+  const arms = [0, 1].map(() => new THREE.Mesh(unit, shirt));
+  const hands = [0, 1].map(() => new THREE.Mesh(new THREE.SphereGeometry(0.05, 12, 8), skin));
+  const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.42, 32), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25, depthWrite: false }));
+  shadow.rotation.x = -Math.PI / 2;
+  g.add(torso, head, visor, ...legs, ...arms, ...hands, shadow);
+  const up = new THREE.Vector3(0, 1, 0), a = new THREE.Vector3(), b = new THREE.Vector3(), d = new THREE.Vector3();
+  function limb(m, p, q) {
+    a.fromArray(p); b.fromArray(q); d.subVectors(b, a); const L = Math.max(0.02, d.length());
+    m.position.copy(a).addScaledVector(d, 0.5); m.quaternion.setFromUnitVectors(up, d.divideScalar(L)); m.scale.set(1, L, 1);
+  }
+  /** e: head position, yaw: the way the head faces, h: the hand, or null when the hands are empty (both hands hold the handle, as a thrower does). */
+  function update(e, yaw, h) {
+    const fy = [-Math.sin(yaw), -Math.cos(yaw)];                 // the head's forward, seen from above
+    const body = [e[0] - fy[0] * 0.08, e[2] - fy[1] * 0.08];      // the middle of the body, a little behind the face
+    const ty = Math.max(0.6, e[1] - 0.42);
+    if (!h) h = [body[0] + fy[0] * 0.18, ty - 0.3, body[1] + fy[1] * 0.18];   // empty hands hang in front
+    // the chest turns to face the hands (a thrower faces the hammer); if the hands are close in, to face where the head looks
+    let fx = h[0] - body[0], fz = h[2] - body[1]; const fl = Math.hypot(fx, fz);
+    if (fl > 0.12) { fx /= fl; fz /= fl; } else { fx = fy[0]; fz = fy[1]; }
+    const side = [-fz, fx];
+    torso.position.set(body[0], ty, body[1]); torso.rotation.set(0, Math.atan2(fx, fz), 0);
+    head.position.set(e[0], e[1], e[2]);
+    visor.position.set(e[0] + fy[0] * 0.09, e[1], e[2] + fy[1] * 0.09); visor.rotation.set(0, yaw, 0);
+    legs.forEach((m, i) => { const s = i ? 1 : -1; m.position.set(body[0] + side[0] * 0.11 * s, 0.45, body[1] + side[1] * 0.11 * s); });
+    arms.forEach((m, i) => {
+      const s = i ? 1 : -1, sh = [body[0] + side[0] * 0.2 * s, ty + 0.22, body[1] + side[1] * 0.2 * s];
+      const hand = [h[0] + side[0] * 0.03 * s, h[1], h[2] + side[1] * 0.03 * s];
+      limb(m, sh, hand); hands[i].position.fromArray(hand);
+    });
+    shadow.position.set(body[0], 0.02, body[1]);
+  }
+  return { group: g, update };
+}
 
 export function startScreen(root) {
   root.innerHTML = `
-    <canvas class="hs-gl"></canvas><canvas class="hs-2d"></canvas>
-    <div class="hs-top"><span class="hs-net">Connecting</span><button type="button" class="hs-clear">Clear</button></div>`;
-  const glCanvas = root.querySelector(".hs-gl"), cv = root.querySelector(".hs-2d"), g = cv.getContext("2d");
-  const netEl = root.querySelector(".hs-net");
+    <aside class="hs-side">
+      <div class="hs-head"><b>Throws</b><span class="hs-net">Connecting</span></div>
+      <div class="hs-list"></div>
+    </aside>
+    <section class="hs-main">
+      <canvas class="hs-gl"></canvas><canvas class="hs-2d"></canvas>
+      <div class="hs-bar" hidden>
+        <button type="button" class="hs-play">Pause</button>
+        <button type="button" class="hs-rel">Before the release</button>
+        <span class="hs-speeds">${SPEEDS.map((s) => `<button type="button" data-speed="${s}">${s}×</button>`).join("")}</span>
+        <input type="range" class="hs-time" min="0" max="1000" value="0" aria-label="Time in the throw">
+        <span class="hs-clock">0.0 s</span>
+      </div>
+    </section>`;
+  const main = root.querySelector(".hs-main"), glCanvas = root.querySelector(".hs-gl"), cv = root.querySelector(".hs-2d"), g = cv.getContext("2d");
+  const listEl = root.querySelector(".hs-list"), netEl = root.querySelector(".hs-net"), bar = root.querySelector(".hs-bar");
+  const playBtn = root.querySelector(".hs-play"), slider = root.querySelector(".hs-time"), clockEl = root.querySelector(".hs-clock");
 
-  // ---------- the stadium, from above ----------
+  // ---------- the stadium from directly above, the athlete and the hammer ----------
   const renderer = new THREE.WebGLRenderer({ canvas: glCanvas, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.setScissorTest(true);
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x1c2130);
   scene.add(new THREE.HemisphereLight(0xeaf3ff, 0x6b6a5c, 1.7));
-  const sun = new THREE.DirectionalLight(0xfff4e0, 1.6); sun.position.set(-40, 80, 30); scene.add(sun);
+  const sun = new THREE.DirectionalLight(0xfff4e0, 1.6); sun.position.set(-20, 80, 30); scene.add(sun);
   scene.add(buildStadium({ top: true }).group);
-  const cam = () => { const c = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 400); c.position.set(0, 200, 0); c.up.set(0, 0, -1); c.lookAt(0, 0, 0); return c; };
-  const near = { ...NEAR, cam: cam() }, far = { ...FAR, cam: cam() };
-
-  let W = 0, H = 0;
+  const athlete = makeAthlete(), hammer = makeHammer();
+  scene.add(athlete.group, hammer.group);
+  const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 400);
+  cam.up.set(0, 0, -1);                     // down the field is up on the screen
+  const view = { cx: 0, cz: 0, half: CLOSE, k: 1 };   // what the camera shows now (it moves smoothly towards the target)
+  let W = 0, H = 0, jump = true;
   function layout() {
-    W = root.clientWidth; H = root.clientHeight;
+    W = main.clientWidth || 1; H = main.clientHeight || 1;
     renderer.setSize(W, H, false);
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     cv.width = W * dpr; cv.height = H * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const gap = 6, nw = Math.round(Math.min(W * 0.48, H));      // close-up on the left, field on the right
-    Object.assign(near, { x: 0, y: 0, w: nw, h: H });
-    Object.assign(far, { x: nw + gap, y: 0, w: W - nw - gap, h: H });
-    for (const v of [near, far]) {
-      const a = v.w / v.h;
-      v.cam.left = -v.half * a; v.cam.right = v.half * a; v.cam.top = v.half; v.cam.bottom = -v.half;
-      v.cam.position.set(v.cx, 200, v.cz); v.cam.lookAt(v.cx, 0, v.cz); v.cam.updateProjectionMatrix();
-      v.k = v.h / (2 * v.half);
+  }
+  if (window.ResizeObserver) new ResizeObserver(layout).observe(main); else window.addEventListener("resize", layout);
+  layout();
+  function aim(cx, cz, half) {
+    const k = jump ? 1 : 0.12; jump = false;
+    view.cx += (cx - view.cx) * k; view.cz += (cz - view.cz) * k; view.half += (half - view.half) * k;
+    const a = W / H;
+    cam.left = -view.half * a; cam.right = view.half * a; cam.top = view.half; cam.bottom = -view.half;
+    cam.position.set(view.cx, 200, view.cz); cam.lookAt(view.cx, 0, view.cz); cam.updateProjectionMatrix();
+    view.k = H / (2 * view.half);
+  }
+  const px = (x, z) => [W / 2 + (x - view.cx) * view.k, H / 2 + (z - view.cz) * view.k];
+  /** Close on the athlete while the hammer goes round; when the ball flies, widen to keep both the circle and the ball in view. */
+  function frameFor(e, b, flying) {
+    if (!flying) return [e[0], e[2], CLOSE];
+    const cx = b[0] / 2, cz = b[2] / 2, a = W / H;
+    return [cx, cz, Math.max(CLOSE, Math.abs(b[2]) / 2 + 3, (Math.abs(b[0]) / 2 + 3) / a)];
+  }
+
+  // ---------- the list of throws ----------
+  let throws = [], headset = false, mode = "live", sel = null;
+  const tracks = new Map();                 // at -> record
+  const when = (at) => {
+    const d = new Date(at);
+    return `${d.toLocaleDateString("en-US", { month: "short", day: "numeric" })} ${d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).replace(/\s+/, "").toLowerCase()}`;
+  };
+  const result = (t) => {
+    if (t.net) return "Net";
+    if (t.land && Math.hypot(t.land[0], t.land[1]) < P.CAGE_R) return "Dropped";
+    if (!t.inSector) return "Out of the sector";
+    return `${Number(t.distance).toFixed(2)} m`;
+  };
+  const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
+  function drawList() {
+    const today = throws.filter((t) => sameDay(t.at, Date.now())).length;
+    const items = [
+      `<button type="button" class="hs-item ${mode === "live" ? "on" : ""}" data-mode="live"><b>Live</b><span>${headset ? "The headset is linked" : "Waiting for the headset"}</span></button>`,
+      `<button type="button" class="hs-item ${mode === "all" ? "on" : ""}" data-mode="all"><b>All throws today</b><span>${today} throw${today === 1 ? "" : "s"}</span></button>`,
+    ];
+    for (const t of throws.slice().reverse())
+      items.push(`<button type="button" class="hs-item ${mode === "replay" && sel === t.at ? "on" : ""} ${t.frames ? "" : "old"}" data-at="${t.at}"><b>${when(t.at)}</b><span>${result(t)}${t.speed ? ` · ${Number(t.speed).toFixed(1)} m/s` : ""}</span></button>`);
+    listEl.innerHTML = items.join("");
+  }
+  listEl.addEventListener("click", (e) => {
+    const b = e.target.closest(".hs-item"); if (!b) return;
+    if (b.dataset.mode) pick(b.dataset.mode); else pick("replay", Number(b.dataset.at));
+  });
+  function pick(m, at = null) {
+    mode = m; sel = at; bar.hidden = m !== "replay"; replay = null; jump = true; drawList();
+    if (m === "replay") {
+      const t = throws.find((x) => x.at === at);
+      if (t && t.frames) { if (tracks.has(at)) startReplay(at); else link.send({ t: "get", at }); }
     }
   }
-  new ResizeObserver(layout).observe(root); layout();
-  // a point of the field to a pixel of the screen (sector up: -z is up, +x is right)
-  const px = (v, x, z) => [v.x + v.w / 2 + (x - v.cx) * v.k, v.y + v.h / 2 + (z - v.cz) * v.k];
 
-  // ---------- what we know ----------
-  let headset = false, pose = null, poseAt = 0;
-  let live = [];                    // the ball's path while it is held: [x, z]
-  let flight = [];                  // the ball in the air (field view): [x, z, y]
-  let frozen = null;                // the moment of the release: { p, v, path, circle, angle }
-  let throws = [];                  // every throw of the lesson
-  let lastState = "rest";
+  // ---------- replay ----------
+  let replay = null, speed = 0.5;
+  function startReplay(at) {
+    const track = tracks.get(at);
+    if (!track || !track.length) { replay = null; return; }
+    replay = { at, track, t0: track[0][0], t: track[0][0], end: track[track.length - 1][0], playing: true, rel: releaseIndex(track) };
+    playBtn.textContent = "Pause"; jump = true;
+  }
+  function setPlaying(on) { if (replay) { replay.playing = on; playBtn.textContent = on ? "Pause" : "Play"; } }
+  function toggle() {
+    if (!replay) return;
+    if (!replay.playing && replay.t >= replay.end) { replay.t = replay.t0; jump = true; }
+    setPlaying(!replay.playing);
+  }
+  playBtn.addEventListener("click", toggle);
+  root.querySelector(".hs-rel").addEventListener("click", () => {
+    if (!replay) return;
+    const r = replay.track[Math.min(replay.rel, replay.track.length - 1)];
+    replay.t = Math.max(replay.t0, r[0] - 2); jump = true; setPlaying(true);
+  });
+  const showSpeed = () => root.querySelectorAll("[data-speed]").forEach((b) => b.classList.toggle("on", Number(b.dataset.speed) === speed));
+  root.querySelectorAll("[data-speed]").forEach((b) => b.addEventListener("click", () => { speed = Number(b.dataset.speed); showSpeed(); }));
+  showSpeed();
+  slider.addEventListener("input", () => {
+    if (!replay) return;
+    replay.t = replay.t0 + (replay.end - replay.t0) * (slider.value / 1000); setPlaying(false);
+  });
+  window.addEventListener("keydown", (e) => {
+    if (e.target && e.target.tagName === "INPUT") return;
+    if (e.key === " ") { e.preventDefault(); toggle(); }
+    else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const order = ["live", "all", ...throws.slice().reverse().map((t) => t.at)];
+      const i = order.indexOf(mode === "replay" ? sel : mode), j = Math.max(0, Math.min(order.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)));
+      const o = order[j]; if (typeof o === "string") pick(o); else pick("replay", o);
+      const on = listEl.querySelector(".on"); if (on) on.scrollIntoView({ block: "nearest" });
+    }
+  });
 
+  // ---------- live: the throw happening now, kept on screen until the next pick-up ----------
+  let live = [], liveT0 = 0, pose = null, lastState = "rest";
+  function onPose(m) {
+    pose = m;
+    const busy = m.s === "held" || m.s === "flying";
+    if (m.s === "held" && lastState !== "held") { live = []; liveT0 = performance.now() / 1000; }
+    if (busy && m.h && m.b) live.push([performance.now() / 1000 - liveT0, m.s === "held" ? 0 : 1, ...m.h, ...m.b, ...(m.e || HEAD), m.y || 0]);
+    if (live.length > 900) live.shift();
+    lastState = m.s;
+  }
+
+  // ---------- the link ----------
   const link = connect("screen", {
-    onStatus: (s) => { if (s !== "online") { headset = false; } status(s); },
+    onStatus: (s) => { if (s !== "online") headset = false; status(s); },
     onMessage: (m) => {
-      if (m.t === "hello") { headset = !!m.headset; throws = m.throws || []; status("online"); }
-      else if (m.t === "headset") { headset = !!m.on; status("online"); if (!headset) pose = null; }
-      else if (m.t === "cleared") { throws = []; frozen = null; flight = []; }
+      if (m.t === "hello") { headset = !!m.headset; throws = m.throws || []; status("online"); drawList(); }
+      else if (m.t === "headset") { headset = !!m.on; if (!headset) pose = null; status("online"); drawList(); }
       else if (m.t === "pose") onPose(m);
-      else if (m.t === "release") onRelease(m);
-      else if (m.t === "throw") { throws = throws.filter((x) => x.id !== m.id || x.at !== m.at).concat(m).slice(-60); }
+      else if (m.t === "throw") { throws = throws.filter((x) => x.at !== m.at).concat(m).slice(-500); drawList(); }
+      else if (m.t === "track") { tracks.set(m.at, m.track || []); if (mode === "replay" && sel === m.at) startReplay(m.at); }
     },
   });
   function status(s) {
-    netEl.textContent = s !== "online" ? "No connection to vr.phylab.uk" : headset ? "Headset linked" : "Waiting for the headset";
+    netEl.textContent = s !== "online" ? "No connection" : headset ? "Headset linked" : "No headset";
     netEl.classList.toggle("on", s === "online" && headset);
   }
-  function onPose(m) {
-    pose = m; poseAt = performance.now();
-    if (m.s === "held") {
-      if (lastState !== "held") { live = []; frozen = null; flight = []; }   // a new throw: let go of the old picture
-      live.push(m.b.slice()); if (live.length > 120) live.shift();
-    } else if (m.s === "flying") flight.push([m.b[0], m.b[2], m.b[1]]);
-    lastState = m.s;
-  }
-  function onRelease(m) {
-    const path = m.path && m.path.length ? m.path : live;
-    const g3 = P.releaseGeometry3D(path, m.p, m.v);
-    frozen = { p: m.p, v: m.v, path: (g3.turn || path).map((q) => [q[0], q[2]]), circle: g3.circle, angle: g3.angle, tilt: g3.tilt, speed: Math.hypot(...m.v) };
-    flight = [[m.p[0], m.p[2], m.p[1]]]; lastState = "flying";
-  }
-  root.querySelector(".hs-clear").addEventListener("click", () => {
-    if (!throws.length && !frozen) return;
-    if (confirm("Clear every throw from the screen?")) link.send({ t: "clear" });
-  });
 
   // ---------- drawing ----------
-  function dot(v, x, z, r, color, ring) {
-    const [a, b] = px(v, x, z); g.beginPath(); g.arc(a, b, r, 0, 2 * Math.PI);
-    g.fillStyle = color; g.fill(); if (ring) { g.lineWidth = 2; g.strokeStyle = "#1a2030"; g.stroke(); }
-  }
-  function line(v, pts, color, width, dash) {
+  function line(pts, color, width) {
     if (pts.length < 2) return;
-    g.beginPath(); pts.forEach(([x, z], i) => { const [a, b] = px(v, x, z); if (i) g.lineTo(a, b); else g.moveTo(a, b); });
-    g.strokeStyle = color; g.lineWidth = width; g.setLineDash(dash || []); g.stroke(); g.setLineDash([]);
+    g.beginPath(); pts.forEach(([x, z], i) => { const [a, b] = px(x, z); if (i) g.lineTo(a, b); else g.moveTo(a, b); });
+    g.strokeStyle = color; g.lineWidth = width; g.lineJoin = "round"; g.lineCap = "round"; g.stroke();
   }
-  function arrow(v, x0, z0, x1, z1, color, width) {
-    const [a, b] = px(v, x0, z0), [c, d] = px(v, x1, z1), ang = Math.atan2(d - b, c - a), hl = Math.max(12, width * 4);
-    g.strokeStyle = g.fillStyle = color; g.lineWidth = width; g.lineCap = "round";
-    g.beginPath(); g.moveTo(a, b); g.lineTo(c - Math.cos(ang) * hl * 0.6, d - Math.sin(ang) * hl * 0.6); g.stroke();
-    g.beginPath(); g.moveTo(c, d); g.lineTo(c - hl * Math.cos(ang - 0.42), d - hl * Math.sin(ang - 0.42));
-    g.lineTo(c - hl * Math.cos(ang + 0.42), d - hl * Math.sin(ang + 0.42)); g.closePath(); g.fill();
+  function dot(x, z, r, color) { const [a, b] = px(x, z); g.beginPath(); g.arc(a, b, r, 0, 2 * Math.PI); g.fillStyle = color; g.fill(); g.lineWidth = 2; g.strokeStyle = "#1a2030"; g.stroke(); }
+  function label(x, z, text, { size = 30, dx = 14 } = {}) {
+    const [a, b] = px(x, z);
+    g.font = `700 ${size}px Arial, Helvetica, sans-serif`; g.textAlign = "left"; g.textBaseline = "middle";
+    g.lineWidth = 6; g.strokeStyle = "rgba(20,24,36,0.85)"; g.strokeText(text, a + dx, b); g.fillStyle = INK; g.fillText(text, a + dx, b);
   }
-  function label(v, x, z, text, { color = INK, size = 22, dx = 0, dy = 0, align = "left" } = {}) {
-    const [a, b] = px(v, x, z);
-    g.font = `700 ${size}px Arial, Helvetica, sans-serif`; g.textAlign = align; g.textBaseline = "middle";
-    g.lineWidth = 5; g.strokeStyle = "rgba(20,24,36,0.85)"; g.strokeText(text, a + dx, b + dy);
-    g.fillStyle = color; g.fillText(text, a + dx, b + dy);
-  }
-  const dirOf = (t) => { const h = Math.hypot(t.v[0], t.v[2]) || 1; return [t.v[0] / h, t.v[2] / h]; };
-
-  function drawNear() {
-    const v = near;
-    g.save(); g.beginPath(); g.rect(v.x, v.y, v.w, v.h); g.clip();
-    // every earlier throw: where the ball was let go, and which way it went
-    for (const t of throws) {
-      const [ux, uz] = dirOf(t);
-      g.globalAlpha = 0.45;
-      arrow(v, t.p[0], t.p[2], t.p[0] + ux * 1.6, t.p[2] + uz * 1.6, "#ffb3ad", 3);
-      dot(v, t.p[0], t.p[2], 5, BALL);
-      g.globalAlpha = 1;
-    }
-    if (frozen) {
-      const f = frozen, c = f.circle;
-      line(v, f.path, PATH, 3);
-      if (c) {
-        // the circle the ball went round (tilted, so an ellipse from above), its centre and the radius to the ball
-        const ring = [];
-        for (let i = 0; i <= 96; i++) { const t = (i / 96) * 2 * Math.PI; ring.push([0, 2].map((k) => c.c[k] + c.r * (Math.cos(t) * c.u[k] + Math.sin(t) * c.w[k]))); }
-        line(v, ring, RADIUS, 2.5, [10, 8]);
-        dot(v, c.c[0], c.c[2], 6, RADIUS);
-        line(v, [[c.c[0], c.c[2]], [f.p[0], f.p[2]]], RADIUS, 4);
-        label(v, (c.c[0] + f.p[0]) / 2, (c.c[2] + f.p[2]) / 2, "r", { color: RADIUS, size: 30, dx: 10, dy: -14 });
-        // the right-angle mark, in the plane of the circle, when the angle is near 90°
-        if (f.angle != null && Math.abs(f.angle - 90) < 10) {
-          const inPlane = (d) => { const a = d[0] * c.u[0] + d[1] * c.u[1] + d[2] * c.u[2], b = d[0] * c.w[0] + d[1] * c.w[1] + d[2] * c.w[2], l = Math.hypot(a, b) || 1;
-            return [0, 1, 2].map((k) => (a * c.u[k] + b * c.w[k]) / l); };
-          const toC = inPlane([c.c[0] - f.p[0], c.c[1] - f.p[1], c.c[2] - f.p[2]]), along = inPlane(f.v), m = 0.22;
-          const a1 = [f.p[0] + toC[0] * m, f.p[2] + toC[2] * m], a2 = [f.p[0] + along[0] * m, f.p[2] + along[2] * m];
-          line(v, [a1, [a1[0] + along[0] * m, a1[1] + along[2] * m], a2], INK, 2.5);
-        }
-      }
-      const [ux, uz] = dirOf(f), len = Math.min(3.2, 0.11 * f.speed + 0.5);
-      arrow(v, f.p[0], f.p[2], f.p[0] + ux * len, f.p[2] + uz * len, ARROW, 6);
-      label(v, f.p[0] + ux * len, f.p[2] + uz * len, `v = ${f.speed.toFixed(1)} m/s`, { color: ARROW, size: 28, dx: 14, dy: -18 });
-      dot(v, f.p[0], f.p[2], 9, BALL, true);
-      if (f.angle != null) {
-        label(v, v.cx, v.cz + v.half - 0.55, `Angle between r and v: ${Math.round(f.angle)}°`, { size: 30, align: "center" });
-        if (f.tilt > 10) label(v, v.cx, v.cz + v.half - 0.2, `in the plane of the circle, which is tilted ${Math.round(f.tilt)}°`, { size: 20, align: "center", color: "#dfe6f2" });
-      }
-    } else if (pose && pose.s === "held") {
-      line(v, live.map((q) => [q[0], q[2]]), "rgba(255,255,255,0.7)", 3);
-      line(v, [[pose.h[0], pose.h[2]], [pose.b[0], pose.b[2]]], "#c8ccd2", 2);
-      dot(v, pose.h[0], pose.h[2], 7, HAND, true);
-      dot(v, pose.b[0], pose.b[2], 9, BALL, true);
-    } else if (pose && pose.s === "rest") {
-      line(v, [[pose.h[0], pose.h[2]], [pose.b[0], pose.b[2]]], "#c8ccd2", 2);
-      dot(v, pose.b[0], pose.b[2], 8, BALL, true);
-    }
-    if (pose && headset) dot(v, pose.e[0], pose.e[2], 11, "rgba(127,212,255,0.55)");   // the student, from above
-    label(v, v.cx - v.half * (v.w / v.h) + 0.25, v.cz - v.half + 0.35, "Circle, from above", { size: 24, color: "#dfe6f2" });
-    g.restore();
+  function corner(text, sub) {
+    g.textAlign = "left"; g.textBaseline = "top"; g.lineWidth = 6; g.strokeStyle = "rgba(20,24,36,0.85)";
+    g.font = "700 32px Arial, Helvetica, sans-serif"; g.strokeText(text, 22, 18); g.fillStyle = INK; g.fillText(text, 22, 18);
+    if (sub) { g.font = "400 22px Arial, Helvetica, sans-serif"; g.strokeText(sub, 22, 60); g.fillStyle = "#dfe6f2"; g.fillText(sub, 22, 60); }
   }
 
-  function drawFar() {
-    const v = far;
-    g.save(); g.beginPath(); g.rect(v.x, v.y, v.w, v.h); g.clip();
-    throws.forEach((t, i) => {
-      const newest = i === throws.length - 1 && !frozen ? true : false;
-      const ok = !t.net && t.inSector;
-      g.globalAlpha = newest ? 1 : 0.55;
-      line(v, [[t.p[0], t.p[2]], t.land], ok ? "rgba(255,255,255,0.75)" : "rgba(255,140,130,0.6)", 2, [6, 6]);
-      dot(v, t.land[0], t.land[1], newest ? 8 : 6, ok ? BALL : "#ff8c82", true);
-      if (ok && (newest || throws.length <= 12)) label(v, t.land[0], t.land[1], `${t.distance.toFixed(1)} m`, { size: newest ? 26 : 18, dx: 12 });
-      g.globalAlpha = 1;
-    });
-    if (flight.length) {
-      line(v, flight, BALL, 3);
-      const q = flight[flight.length - 1]; dot(v, q[0], q[1], 8, BALL, true);
+  /** Move the athlete and the hammer to frame f of a record (with the frames before it, for the handle in the air). */
+  function pose3D(track, f) {
+    const flying = f[F.st] === 1, e = v3(f, F.e), h = v3(f, F.h), b = v3(f, F.b);
+    athlete.group.visible = hammer.group.visible = true;
+    athlete.update(e, f[F.y], flying ? null : h);
+    if (!flying) hammer.update(h, b);
+    else {
+      // in the air the handle trails behind the ball on its wire
+      let i = track.length - 1; while (i > 0 && track[i][0] > f[0]) i--;
+      const q = track[Math.max(0, i - 2)], d = [b[0] - q[F.b], b[1] - q[F.b + 1], b[2] - q[F.b + 2]], L = Math.hypot(...d);
+      const u = L > 1e-4 ? d.map((x) => x / L) : [0, 0, 1];
+      hammer.update([b[0] - u[0] * P.WIRE, Math.max(0.02, b[1] - u[1] * P.WIRE), b[2] - u[2] * P.WIRE], b);
     }
-    if (frozen) {   // this throw: the straight line it flies along, seen from above
-      const f = frozen, [ux, uz] = dirOf(f);
-      line(v, [[f.p[0], f.p[2]], [f.p[0] + ux * 90, f.p[2] + uz * 90]], "rgba(255,90,79,0.5)", 2, [4, 8]);
-      const t = throws.find((x) => Math.abs(x.p[0] - f.p[0]) < 1e-3 && Math.abs(x.p[2] - f.p[2]) < 1e-3);
-      if (t) {
-        dot(v, t.land[0], t.land[1], 10, t.inSector && !t.net ? BALL : "#ff8c82", true);
-        label(v, t.land[0], t.land[1], t.net ? "Net" : t.inSector ? `${t.distance.toFixed(2)} m` : "Out of the sector", { size: 32, dx: 16 });
-      }
+    aim(...frameFor(e, b, flying));
+  }
+  /** The ball's line up to time t: white while it is swung round, yellow after it is let go, a dot at the release. */
+  function trail(track, t, endText) {
+    const spin = [], fly = [];
+    for (const q of track) { if (q[0] > t) break; (q[F.st] ? fly : spin).push([q[F.b], q[F.b + 2]]); }
+    const f = frameAt(track, t);
+    if (f) (f[F.st] ? fly : spin).push([f[F.b], f[F.b + 2]]);
+    line(spin, SPIN, 3);
+    if (fly.length) {
+      if (spin.length) fly.unshift(spin[spin.length - 1]);
+      line(fly, FLY, 4);
+      dot(fly[0][0], fly[0][1], 7, FLY);
     }
-    label(v, v.cx - v.half * (v.w / v.h) + 2, v.cz - v.half + 3, `Field, from above · ${throws.length} throw${throws.length === 1 ? "" : "s"}`, { size: 24, color: "#dfe6f2" });
-    g.restore();
+    if (endText) { const z = track[track.length - 1]; dot(z[F.b], z[F.b + 2], 7, FLY); label(z[F.b], z[F.b + 2], endText); }
   }
 
+  function drawAll() {
+    const today = throws.filter((t) => sameDay(t.at, Date.now()));
+    for (const t of today) {
+      if (!t.land || !t.p) continue;
+      const ok = t.inSector && !t.net;
+      line([[t.p[0], t.p[2]], t.land], ok ? FLY_SOFT : "rgba(255,140,130,0.5)", 2);
+      dot(t.land[0], t.land[1], 6, ok ? FLY : BAD);
+    }
+    const best = today.filter((t) => t.inSector && !t.net && t.land).sort((a, b) => b.distance - a.distance)[0];
+    if (best) label(best.land[0], best.land[1], `Longest ${Number(best.distance).toFixed(2)} m`, { size: 26, dx: 12 });
+    corner("All throws today", `${today.length} throw${today.length === 1 ? "" : "s"}, each line from the release to where the ball landed`);
+  }
+
+  const clock = new THREE.Clock();
   renderer.setAnimationLoop(() => {
-    if (pose && performance.now() - poseAt > 4000 && pose.s !== "rest") pose = { ...pose, s: "rest" };
-    for (const v of [near, far]) {
-      const y = H - v.y - v.h;
-      renderer.setViewport(v.x, y, v.w, v.h); renderer.setScissor(v.x, y, v.w, v.h);
-      renderer.render(scene, v.cam);
+    const dt = Math.min(clock.getDelta(), 0.1);
+    let draw2D = () => {};
+    if (mode === "replay") {
+      const th = throws.find((x) => x.at === sel);
+      if (replay) {
+        if (replay.playing) { replay.t += dt * speed; if (replay.t >= replay.end) { replay.t = replay.end; setPlaying(false); } }
+        const f = frameAt(replay.track, replay.t), done = replay.t >= replay.end, t = replay.t;
+        pose3D(replay.track, f);
+        slider.value = Math.round(((t - replay.t0) / (replay.end - replay.t0 || 1)) * 1000);
+        clockEl.textContent = `${(t - replay.t0).toFixed(1)} s`;
+        draw2D = () => {
+          trail(replay.track, t, done && th ? result(th) : "");
+          corner(th ? when(th.at) : "", `${speed === 1 ? "Real speed" : `${speed}× speed`}${th && th.speed ? ` · ${Number(th.speed).toFixed(1)} m/s at the release` : ""}`);
+        };
+      } else {
+        athlete.group.visible = hammer.group.visible = false; aim(0, 0, CLOSE);
+        draw2D = () => corner(th ? when(th.at) : "", th && !th.frames ? "This throw was made before throws were recorded, so it can't be replayed" : "Loading");
+      }
+    } else if (mode === "live") {
+      const end = live.length && (pose ? pose.s !== "held" && pose.s !== "flying" : true);
+      if (pose && (pose.s === "held" || pose.s === "flying") && live.length) pose3D(live, live[live.length - 1]);
+      else if (pose && pose.e) {
+        // hands empty, or a new hammer on the ground: the athlete stands as the headset does, the hammer lies where it is
+        athlete.group.visible = hammer.group.visible = true;
+        athlete.update(pose.e, pose.y || 0, null); hammer.update(pose.h, pose.b);
+        const z = live.length ? live[live.length - 1] : null;
+        if (z && z[F.st] === 1) aim(...frameFor(pose.e, v3(z, F.b), true)); else aim(pose.e[0], pose.e[2], CLOSE);
+      } else { athlete.group.visible = hammer.group.visible = false; aim(0, 0, CLOSE); }
+      const last = throws[throws.length - 1];
+      draw2D = () => {
+        if (live.length) trail(live, live[live.length - 1][0], end && last && Date.now() - last.at < 60000 ? result(last) : "");
+        corner("Live", headset ? "From directly above, what the student is doing now" : "Waiting for the headset: open vr.phylab.uk/hammer/ in it");
+      };
+    } else {
+      athlete.group.visible = hammer.group.visible = false;
+      aim(0, -42, 54);
+      draw2D = drawAll;
     }
+    renderer.render(scene, cam);
     g.clearRect(0, 0, W, H);
-    drawNear(); drawFar();
+    draw2D();
   });
+
+  drawList();
+  if (new URLSearchParams(location.search).has("debughammer")) window.hammerScreen = { get throws() { return throws; }, get replay() { return replay; }, get mode() { return mode; }, pick, tracks };
 }

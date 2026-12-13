@@ -19,6 +19,7 @@ const PICK_Y = 0.95;          // and lower than this (m): bend down to it, no ne
 const NEW_HAMMER = 1.6;       // seconds after a landing until a new hammer lies by your feet
 const KEEP_MARKS = 8;         // landed hammers left on the field, with their distance
 const PATH_S = 3;             // seconds of the ball's path kept for the big screen
+const TRACK_HZ = 30, TRACK_HELD_S = 15; // the record of a throw for the big screen's replay: 30 frames a second, the last 15 s of swinging
 
 export function startHammer(root, { rec } = {}) {
   root.classList.add("v3");
@@ -78,7 +79,7 @@ export function startHammer(root, { rec } = {}) {
   // ---------- the hammer's state ----------
   // rest: lying on the ground; held: in a hand; flying; landed (a new hammer comes after NEW_HAMMER s)
   let st = "rest", s = P.restingHammer(), holder = null, handPrev = null, flightT = 0, newAt = 0, throwId = 0;
-  let path = [], trailPts = [], release = null;
+  let path = [], trailPts = [], release = null, track = [], trackT0 = 0, trackAt = -1, yaw = 0;
   const tmp = new THREE.Vector3();
   function putRest() {
     st = "rest"; s = P.restingHammer(); holder = null; path = []; trailPts = []; trail.geometry.setFromPoints([]);
@@ -90,6 +91,7 @@ export function startHammer(root, { rec } = {}) {
     if (st !== "rest") return false;
     if (Math.hypot(hand[0] - s.handle[0], hand[2] - s.handle[2]) > PICK_R || hand[1] > PICK_Y) return false;
     st = "held"; holder = c; handPrev = hand.slice(); path = []; throwId++;
+    track = []; trackT0 = performance.now() / 1000; trackAt = -1;
     log("pick up");
     return true;
   }
@@ -113,8 +115,9 @@ export function startHammer(root, { rec } = {}) {
     else { last.text = `${m.distance.toFixed(2)} m`; last.sub = `Speed at release ${speed.toFixed(1)} m/s`; }
     board.redraw();
     if (far) addMark(hit.p, m.inSector ? `${m.distance.toFixed(2)} m` : "Out");
+    trackAt = -1; recordFrame(performance.now() / 1000);   // the landing, as the last frame of the record
     const out = { t: "throw", id: throwId, p: pack(release.p), v: pack(release.v), path: lastPath(), land: pack([hit.p[0], hit.p[2]]),
-      distance: +m.distance.toFixed(2), inSector: m.inSector, net: !!s.net, speed: +speed.toFixed(2) };
+      distance: +m.distance.toFixed(2), inSector: m.inSector, net: !!s.net, speed: +speed.toFixed(2), track };
     link.send(out);
     log("landed", { distance: out.distance, inSector: out.inSector, net: out.net, speed: out.speed });
   }
@@ -143,7 +146,18 @@ export function startHammer(root, { rec } = {}) {
     if (now - sentAt < (busy ? 1 / 30 : 0.5)) return;
     sentAt = now;
     const hp = st === "held" ? hammerHand : s.handle;
-    link.send({ t: "pose", s: st, h: pack(hp), b: pack(s.p), e: pack([head.x, head.y, head.z]) });
+    link.send({ t: "pose", s: st, h: pack(hp), b: pack(s.p), e: pack(headAt()), y: Math.round(yaw * 100) / 100 });
+  }
+  // where the student's head is, in the circle's frame (in the preview: a student standing in the middle of the circle)
+  const headAt = () => (renderer.xr.isPresenting ? [head.x, head.y, head.z] : [0, 1.65, 0]);
+  // one frame of the throw's record: [time (s), 0 held / 1 in the air, hand x y z, ball x y z, head x y z, the way the head faces]
+  const r2 = (x) => Math.round(x * 100) / 100;
+  function recordFrame(now) {
+    if (now - trackAt < 1 / TRACK_HZ - 0.002) return;
+    trackAt = now;
+    const hp = st === "held" ? hammerHand : s.p, e = headAt();
+    track.push([r2(now - trackT0), st === "held" ? 0 : 1, ...hp.map(r2), ...s.p.map(r2), ...e.map(r2), r2(yaw)]);
+    if (st === "held") while (track.length && track[track.length - 1][0] - track[0][0] > TRACK_HELD_S) track.shift();
   }
 
   // ---------- hands ----------
@@ -263,6 +277,8 @@ export function startHammer(root, { rec } = {}) {
         placeNext = false; log("placed");
       }
       xc.getWorldPosition(head); field.worldToLocal(head);
+      xc.getWorldDirection(fwd); yaw = Math.atan2(-fwd.x, -fwd.z) - field.rotation.y;   // 0: facing down the field
+      yaw = Math.atan2(Math.sin(yaw), Math.cos(yaw));
       let hover = null;
       for (const c of ctrls) {
         if (!c.userData.source) continue;
@@ -271,7 +287,7 @@ export function startHammer(root, { rec } = {}) {
         if (h && !hover) hover = board.at(h.uv);
       }
       board.setHover(hover);
-    } else { controls.update(); camera.getWorldPosition(head); }
+    } else { controls.update(); camera.getWorldPosition(head); yaw = 0; }
 
     // the hammer
     if (st === "held") {
@@ -302,6 +318,7 @@ export function startHammer(root, { rec } = {}) {
     // the handle glows while it waits to be picked up
     glow.visible = st === "rest";
     if (glow.visible) { glow.position.set(s.handle[0], 0.03, s.handle[2]); glow.scale.setScalar(1 + 0.15 * Math.sin(now * 5)); }
+    if (st === "held" || st === "flying") recordFrame(now);
     sendPose(now);
     renderer.render(scene, camera);
   });
