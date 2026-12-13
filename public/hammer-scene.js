@@ -223,7 +223,14 @@ export function buildStadium({ top = false } = {}) {
     const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, CAGE_H, 8), postMat);
     post.position.set(CAGE_R * Math.sin(th) * 1.01, CAGE_H / 2, CAGE_R * Math.cos(th) * 1.01); group.add(post);
   }
-  if (top) net.material.opacity = 1;
+  if (top) {
+    net.material.opacity = 1;
+    // from straight above the net's walls are seen nearly edge on, so its top edge is drawn as a bar: it shows the
+    // net's shape, and being nearer the camera it looks wider than the net's foot (the perspective)
+    const pts = [];
+    for (let i = 0; i <= 64; i++) { const th = Math.PI + CAGE_OPEN + (span * i) / 64; pts.push(new THREE.Vector3(CAGE_R * Math.sin(th), CAGE_H, CAGE_R * Math.cos(th))); }
+    group.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 128, 0.06, 8, false), postMat));
+  }
   return { group, net };
 }
 

@@ -1,7 +1,7 @@
 // vr.phylab.uk — Hammer throw, the big screen (/hammer/screen/).
 //
 // Open it on the classroom computer and project it. It joins the one hammer room by itself.
-// It opens on "Live": seen from directly above, a stand-in athlete does what the student in the headset is doing right
+// It opens on "Live": seen from straight above (with a little perspective), a 3D athlete does what the student in the headset is doing right
 // now (moved by the headset and the controller), swings the hammer and lets go, and the ball leaves a line behind it:
 // round and round while it is swung, then out after the release.
 // Every throw is kept with its record (the head, the hand and the ball, 30 times a second, from the swinging until the
@@ -13,9 +13,14 @@ import * as THREE from "/vendor/three/three.min.js";
 import * as P from "/hammer-physics.js";
 import { buildStadium, makeHammer } from "/hammer-scene.js";
 import { connect } from "/hammer-net.js";
+import { MODEL_URL, makeModelAthlete } from "/hammer-athlete.js";
 
 const SPIN = "rgba(255,255,255,0.92)", FLY = "#ffd24a", FLY_SOFT = "rgba(255,210,74,0.55)", BAD = "#ff8c82", INK = "#ffffff";
-const HALF = 3.75;                 // half the height of the view: the net round the circle (3.5 m across the middle) fills the screen's height
+// The camera hangs straight above the circle, where the athlete stands, high enough that the view is nearly a plan
+// but still shows a little perspective: the top of the net looks wider than its foot, so its walls show as a band.
+const CAM_H = 30;
+const HALF = (P.CAGE_R * CAM_H) / (CAM_H - P.CAGE_H) + 0.25;   // half the height of the view on the ground: the top of the net fills the screen's height
+const FOV = (2 * Math.atan(HALF / CAM_H) * 180) / Math.PI;
 const SPEEDS = [0.25, 0.5, 1];
 const HEAD = [0, 1.65, 0];
 
@@ -112,9 +117,19 @@ export function startScreen(root) {
   scene.add(new THREE.HemisphereLight(0xeaf3ff, 0x6b6a5c, 1.7));
   const sun = new THREE.DirectionalLight(0xfff4e0, 1.6); sun.position.set(-20, 80, 30); scene.add(sun);
   scene.add(buildStadium({ top: true }).group);
-  const athlete = makeAthlete(), hammer = makeHammer();
+  let athlete = makeAthlete();
+  const hammer = makeHammer();
   scene.add(athlete.group, hammer.group);
-  const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 400);
+  // the 3D athlete takes the plain stand-in's place once its model has loaded (the stand-in stays if it can't load)
+  import("/vendor/three/addons.min.js")
+    .then(({ GLTFLoader }) => new GLTFLoader().loadAsync(MODEL_URL))
+    .then((gltf) => {
+      const a = makeModelAthlete(gltf.scene);
+      a.group.visible = athlete.group.visible;
+      scene.remove(athlete.group); scene.add(a.group); athlete = a;
+    })
+    .catch((e) => console.warn("hammer screen: the 3D athlete didn't load, so the plain one stays", e));
+  const cam = new THREE.PerspectiveCamera(FOV, 1, 1, 400);
   cam.up.set(-1, 0, 0);                     // the throw goes to the right across the screen (down the field, -z, is screen right)
   // One view at one scale: the net fills the screen's height. Drag (or scroll) to look along the field; the view
   // goes back to the circle by itself when a new hammer is picked up or another throw is chosen.
@@ -132,14 +147,14 @@ export function startScreen(root) {
   function aim() {
     const k = jump ? 1 : 0.3; jump = false;
     view.cx += (pan.x - view.cx) * k; view.cz += (pan.z - view.cz) * k;
-    const a = W / H;
-    cam.left = -HALF * a; cam.right = HALF * a; cam.top = HALF; cam.bottom = -HALF;
-    cam.position.set(view.cx, 200, view.cz); cam.lookAt(view.cx, 0, view.cz); cam.updateProjectionMatrix();
-    view.k = H / (2 * HALF);
+    cam.aspect = W / H;
+    cam.position.set(view.cx, CAM_H, view.cz); cam.lookAt(view.cx, 0, view.cz); cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+    view.k = H / (2 * HALF);            // pixels to a metre on the ground
     home.hidden = Math.hypot(pan.x, pan.z) < 1;
   }
-  // field (x, z) to screen: down the field (-z) is to the right, +x is down
-  const px = (x, z) => [W / 2 - (z - view.cz) * view.k, H / 2 + (x - view.cx) * view.k];
+  // a point of the field (x, z, at height y) to the screen: down the field (-z) is to the right, +x is down
+  const pv = new THREE.Vector3();
+  const px = (x, z, y = 0) => { pv.set(x, y, z).project(cam); return [((pv.x + 1) / 2) * W, ((1 - pv.y) / 2) * H]; };
   const home = root.querySelector(".hs-home");
   function goHome() { pan.x = pan.z = 0; }
   home.addEventListener("click", goHome);
@@ -300,6 +315,13 @@ export function startScreen(root) {
       if (spin.length) fly.unshift(spin[spin.length - 1]);
       line(fly, FLY, 4);
       dot(fly[0][0], fly[0][1], 7, FLY);
+    }
+    // the lines are drawn on the ground (straight below the ball), so the flight stays a straight line along the
+    // tangent; the ball itself is up in the air, and a dashed line joins it to the point on the ground below it
+    if (f && f[F.st] && f[F.b + 1] > 0.3 && f[F.b + 1] < CAM_H - 3) {
+      const [a, b] = px(f[F.b], f[F.b + 2], f[F.b + 1]), [c, d] = px(f[F.b], f[F.b + 2]);
+      g.save(); g.setLineDash([6, 6]); g.beginPath(); g.moveTo(a, b); g.lineTo(c, d);
+      g.strokeStyle = FLY_SOFT; g.lineWidth = 2; g.stroke(); g.restore();
     }
     if (endText) { const z = track[track.length - 1]; dot(z[F.b], z[F.b + 2], 7, FLY); label(z[F.b], z[F.b + 2], endText); pointTo(z[F.b], z[F.b + 2], endText); }
     else if (fly.length) { const z = fly[fly.length - 1]; pointTo(z[0], z[1], ""); }
