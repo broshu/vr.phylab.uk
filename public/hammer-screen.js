@@ -15,7 +15,7 @@ import { buildStadium, makeHammer } from "/hammer-scene.js";
 import { connect } from "/hammer-net.js";
 
 const SPIN = "rgba(255,255,255,0.92)", FLY = "#ffd24a", FLY_SOFT = "rgba(255,210,74,0.55)", BAD = "#ff8c82", INK = "#ffffff";
-const CLOSE = 3.4;                 // half the height of the view while the hammer is swung (m)
+const HALF = 3.75;                 // half the height of the view: the net round the circle (3.5 m across the middle) fills the screen's height
 const SPEEDS = [0.25, 0.5, 1];
 const HEAD = [0, 1.65, 0];
 
@@ -91,6 +91,7 @@ export function startScreen(root) {
     </aside>
     <section class="hs-main">
       <canvas class="hs-gl"></canvas><canvas class="hs-2d"></canvas>
+      <button type="button" class="hs-home" hidden>Back to the circle</button>
       <div class="hs-bar" hidden>
         <button type="button" class="hs-play">Pause</button>
         <button type="button" class="hs-rel">Before the release</button>
@@ -114,8 +115,11 @@ export function startScreen(root) {
   const athlete = makeAthlete(), hammer = makeHammer();
   scene.add(athlete.group, hammer.group);
   const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 400);
-  cam.up.set(0, 0, -1);                     // down the field is up on the screen
-  const view = { cx: 0, cz: 0, half: CLOSE, k: 1 };   // what the camera shows now (it moves smoothly towards the target)
+  cam.up.set(-1, 0, 0);                     // the throw goes to the right across the screen (down the field, -z, is screen right)
+  // One view at one scale: the net fills the screen's height. Drag (or scroll) to look along the field; the view
+  // goes back to the circle by itself when a new hammer is picked up or another throw is chosen.
+  const view = { cx: 0, cz: 0, k: 1 };
+  const pan = { x: 0, z: 0 };
   let W = 0, H = 0, jump = true;
   function layout() {
     W = main.clientWidth || 1; H = main.clientHeight || 1;
@@ -125,21 +129,30 @@ export function startScreen(root) {
   }
   if (window.ResizeObserver) new ResizeObserver(layout).observe(main); else window.addEventListener("resize", layout);
   layout();
-  function aim(cx, cz, half) {
-    const k = jump ? 1 : 0.12; jump = false;
-    view.cx += (cx - view.cx) * k; view.cz += (cz - view.cz) * k; view.half += (half - view.half) * k;
+  function aim() {
+    const k = jump ? 1 : 0.3; jump = false;
+    view.cx += (pan.x - view.cx) * k; view.cz += (pan.z - view.cz) * k;
     const a = W / H;
-    cam.left = -view.half * a; cam.right = view.half * a; cam.top = view.half; cam.bottom = -view.half;
+    cam.left = -HALF * a; cam.right = HALF * a; cam.top = HALF; cam.bottom = -HALF;
     cam.position.set(view.cx, 200, view.cz); cam.lookAt(view.cx, 0, view.cz); cam.updateProjectionMatrix();
-    view.k = H / (2 * view.half);
+    view.k = H / (2 * HALF);
+    home.hidden = Math.hypot(pan.x, pan.z) < 1;
   }
-  const px = (x, z) => [W / 2 + (x - view.cx) * view.k, H / 2 + (z - view.cz) * view.k];
-  /** Close on the athlete while the hammer goes round; when the ball flies, widen to keep both the circle and the ball in view. */
-  function frameFor(e, b, flying) {
-    if (!flying) return [e[0], e[2], CLOSE];
-    const cx = b[0] / 2, cz = b[2] / 2, a = W / H;
-    return [cx, cz, Math.max(CLOSE, Math.abs(b[2]) / 2 + 3, (Math.abs(b[0]) / 2 + 3) / a)];
-  }
+  // field (x, z) to screen: down the field (-z) is to the right, +x is down
+  const px = (x, z) => [W / 2 - (z - view.cz) * view.k, H / 2 + (x - view.cx) * view.k];
+  const home = root.querySelector(".hs-home");
+  function goHome() { pan.x = pan.z = 0; }
+  home.addEventListener("click", goHome);
+  let drag = null;
+  cv.addEventListener("pointerdown", (e) => { drag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, x: pan.x, z: pan.z }; cv.setPointerCapture?.(e.pointerId); cv.classList.add("drag"); });
+  cv.addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    pan.z = drag.z + (e.clientX - drag.sx) / view.k; pan.x = drag.x - (e.clientY - drag.sy) / view.k; clampPan(); jump = true;
+  });
+  const endDrag = () => { drag = null; cv.classList.remove("drag"); };
+  cv.addEventListener("pointerup", endDrag); cv.addEventListener("pointercancel", endDrag);
+  cv.addEventListener("wheel", (e) => { e.preventDefault(); pan.z -= (e.deltaX || e.deltaY) / view.k; if (e.deltaX) pan.x += e.deltaY / view.k; clampPan(); }, { passive: false });
+  function clampPan() { pan.z = Math.max(-110, Math.min(20, pan.z)); pan.x = Math.max(-45, Math.min(45, pan.x)); }
 
   // ---------- the list of throws ----------
   let throws = [], headset = false, mode = "live", sel = null;
@@ -170,7 +183,7 @@ export function startScreen(root) {
     if (b.dataset.mode) pick(b.dataset.mode); else pick("replay", Number(b.dataset.at));
   });
   function pick(m, at = null) {
-    mode = m; sel = at; bar.hidden = m !== "replay"; replay = null; jump = true; drawList();
+    mode = m; sel = at; bar.hidden = m !== "replay"; replay = null; goHome(); jump = true; drawList();
     if (m === "replay") {
       const t = throws.find((x) => x.at === at);
       if (t && t.frames) { if (tracks.has(at)) startReplay(at); else link.send({ t: "get", at }); }
@@ -183,19 +196,19 @@ export function startScreen(root) {
     const track = tracks.get(at);
     if (!track || !track.length) { replay = null; return; }
     replay = { at, track, t0: track[0][0], t: track[0][0], end: track[track.length - 1][0], playing: true, rel: releaseIndex(track) };
-    playBtn.textContent = "Pause"; jump = true;
+    playBtn.textContent = "Pause"; goHome(); jump = true;
   }
   function setPlaying(on) { if (replay) { replay.playing = on; playBtn.textContent = on ? "Pause" : "Play"; } }
   function toggle() {
     if (!replay) return;
-    if (!replay.playing && replay.t >= replay.end) { replay.t = replay.t0; jump = true; }
+    if (!replay.playing && replay.t >= replay.end) { replay.t = replay.t0; goHome(); }
     setPlaying(!replay.playing);
   }
   playBtn.addEventListener("click", toggle);
   root.querySelector(".hs-rel").addEventListener("click", () => {
     if (!replay) return;
     const r = replay.track[Math.min(replay.rel, replay.track.length - 1)];
-    replay.t = Math.max(replay.t0, r[0] - 2); jump = true; setPlaying(true);
+    replay.t = Math.max(replay.t0, r[0] - 2); goHome(); setPlaying(true);
   });
   const showSpeed = () => root.querySelectorAll("[data-speed]").forEach((b) => b.classList.toggle("on", Number(b.dataset.speed) === speed));
   root.querySelectorAll("[data-speed]").forEach((b) => b.addEventListener("click", () => { speed = Number(b.dataset.speed); showSpeed(); }));
@@ -221,7 +234,7 @@ export function startScreen(root) {
   function onPose(m) {
     pose = m;
     const busy = m.s === "held" || m.s === "flying";
-    if (m.s === "held" && lastState !== "held") { live = []; liveT0 = performance.now() / 1000; }
+    if (m.s === "held" && lastState !== "held") { live = []; liveT0 = performance.now() / 1000; if (mode === "live") goHome(); }
     if (busy && m.h && m.b) live.push([performance.now() / 1000 - liveT0, m.s === "held" ? 0 : 1, ...m.h, ...m.b, ...(m.e || HEAD), m.y || 0]);
     if (live.length > 900) live.shift();
     lastState = m.s;
@@ -274,7 +287,7 @@ export function startScreen(root) {
       const u = L > 1e-4 ? d.map((x) => x / L) : [0, 0, 1];
       hammer.update([b[0] - u[0] * P.WIRE, Math.max(0.02, b[1] - u[1] * P.WIRE), b[2] - u[2] * P.WIRE], b);
     }
-    aim(...frameFor(e, b, flying));
+    aim();
   }
   /** The ball's line up to time t: white while it is swung round, yellow after it is let go, a dot at the release. */
   function trail(track, t, endText) {
@@ -288,7 +301,34 @@ export function startScreen(root) {
       line(fly, FLY, 4);
       dot(fly[0][0], fly[0][1], 7, FLY);
     }
-    if (endText) { const z = track[track.length - 1]; dot(z[F.b], z[F.b + 2], 7, FLY); label(z[F.b], z[F.b + 2], endText); }
+    if (endText) { const z = track[track.length - 1]; dot(z[F.b], z[F.b + 2], 7, FLY); label(z[F.b], z[F.b + 2], endText); pointTo(z[F.b], z[F.b + 2], endText); }
+    else if (fly.length) { const z = fly[fly.length - 1]; pointTo(z[0], z[1], ""); }
+  }
+  /** When a point is off the screen, an arrow at the edge shows which way to drag to see it. */
+  function pointTo(x, z, text) {
+    const [a, b] = px(x, z), m = 40, bottom = H - (bar.hidden ? m : 100);
+    if (a >= m && a <= W - m && b >= m && b <= bottom) return;
+    const c = [W / 2, H / 2], d = [a - c[0], b - c[1]];
+    const k = Math.min(d[0] > 0 ? (W - m - c[0]) / d[0] : d[0] < 0 ? (m - c[0]) / d[0] : Infinity, d[1] > 0 ? (bottom - c[1]) / d[1] : d[1] < 0 ? (m - c[1]) / d[1] : Infinity);
+    const e = [c[0] + d[0] * k, c[1] + d[1] * k], ang = Math.atan2(d[1], d[0]);
+    g.save(); g.translate(e[0], e[1]); g.rotate(ang);
+    g.beginPath(); g.moveTo(16, 0); g.lineTo(-12, -13); g.lineTo(-12, 13); g.closePath();
+    g.fillStyle = FLY; g.fill(); g.lineWidth = 2; g.strokeStyle = "#1a2030"; g.stroke(); g.restore();
+    if (text) {
+      g.font = "700 28px Arial, Helvetica, sans-serif"; g.textBaseline = "middle"; g.textAlign = e[0] > W / 2 ? "right" : "left";
+      const tx = e[0] + (e[0] > W / 2 ? -26 : 26), ty = Math.max(m, Math.min(bottom, e[1] + (Math.abs(Math.sin(ang)) > 0.7 ? (e[1] > H / 2 ? -30 : 30) : 0)));
+      g.lineWidth = 6; g.strokeStyle = "rgba(20,24,36,0.85)"; g.strokeText(text, tx, ty); g.fillStyle = INK; g.fillText(text, tx, ty);
+    }
+  }
+  /** The distance of each arc (every 10 m), written beside the sector lines, since the field's own signs don't show from above. */
+  function arcLabels() {
+    g.font = "700 22px Arial, Helvetica, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+    for (let d = 10; d <= 90; d += 10) for (const s of [1, -1]) {
+      const r = d + P.CIRCLE_R, a = s * (P.SECTOR_HALF + 0.9 / r);
+      const [u, v] = px(r * Math.sin(a), -r * Math.cos(a));
+      if (u < -40 || u > W + 40 || v < -20 || v > H + 20) continue;
+      g.lineWidth = 5; g.strokeStyle = "rgba(20,24,36,0.8)"; g.strokeText(`${d} m`, u, v); g.fillStyle = "#f4f4f0"; g.fillText(`${d} m`, u, v);
+    }
   }
 
   function drawAll() {
@@ -301,7 +341,8 @@ export function startScreen(root) {
     }
     const best = today.filter((t) => t.inSector && !t.net && t.land).sort((a, b) => b.distance - a.distance)[0];
     if (best) label(best.land[0], best.land[1], `Longest ${Number(best.distance).toFixed(2)} m`, { size: 26, dx: 12 });
-    corner("All throws today", `${today.length} throw${today.length === 1 ? "" : "s"}, each line from the release to where the ball landed`);
+    corner("All throws today", `${today.length} throw${today.length === 1 ? "" : "s"}, each line from the release to where the ball landed · drag to look along the field`);
+    if (best) pointTo(best.land[0], best.land[1], `Longest ${Number(best.distance).toFixed(2)} m`);
   }
 
   const clock = new THREE.Clock();
@@ -321,7 +362,7 @@ export function startScreen(root) {
           corner(th ? when(th.at) : "", `${speed === 1 ? "Real speed" : `${speed}× speed`}${th && th.speed ? ` · ${Number(th.speed).toFixed(1)} m/s at the release` : ""}`);
         };
       } else {
-        athlete.group.visible = hammer.group.visible = false; aim(0, 0, CLOSE);
+        athlete.group.visible = hammer.group.visible = false; aim();
         draw2D = () => corner(th ? when(th.at) : "", th && !th.frames ? "This throw was made before throws were recorded, so it can't be replayed" : "Loading");
       }
     } else if (mode === "live") {
@@ -331,9 +372,8 @@ export function startScreen(root) {
         // hands empty, or a new hammer on the ground: the athlete stands as the headset does, the hammer lies where it is
         athlete.group.visible = hammer.group.visible = true;
         athlete.update(pose.e, pose.y || 0, null); hammer.update(pose.h, pose.b);
-        const z = live.length ? live[live.length - 1] : null;
-        if (z && z[F.st] === 1) aim(...frameFor(pose.e, v3(z, F.b), true)); else aim(pose.e[0], pose.e[2], CLOSE);
-      } else { athlete.group.visible = hammer.group.visible = false; aim(0, 0, CLOSE); }
+        aim();
+      } else { athlete.group.visible = hammer.group.visible = false; aim(); }
       const last = throws[throws.length - 1];
       draw2D = () => {
         if (live.length) trail(live, live[live.length - 1][0], end && last && Date.now() - last.at < 60000 ? result(last) : "");
@@ -341,11 +381,12 @@ export function startScreen(root) {
       };
     } else {
       athlete.group.visible = hammer.group.visible = false;
-      aim(0, -42, 54);
+      aim();
       draw2D = drawAll;
     }
     renderer.render(scene, cam);
     g.clearRect(0, 0, W, H);
+    arcLabels();
     draw2D();
   });
 
