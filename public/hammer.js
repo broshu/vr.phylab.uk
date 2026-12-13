@@ -68,7 +68,7 @@ export function startHammer(root, { rec } = {}) {
     if (last.text) {
       y = write(g, `**${last.text}**`, M, y + 4, W - 2 * M, { size: 64 });
       write(g, last.sub, M, y - 8, W - 2 * M, { size: 28, color: SOFT });
-    } else write(g, "Trigger: hold to pick up and hold the hammer. Let go to throw.\nSwing a tilted circle: low behind you, high in front.", M, y + 6, W - 2 * M, { size: 26, color: SOFT });
+    }
     const bh = 64, bw = (W - 2 * M - 14) / 2;
     btn("reset", "Reset position", M, H - bh - 22, bw, bh, { size: 26 });
     btn("home", "Projects", M + bw + 14, H - bh - 22, bw, bh, { size: 26 });
