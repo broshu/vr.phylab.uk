@@ -6,9 +6,10 @@
 // and the ball goes round in a big circle on its wire; let go of the trigger to throw. The ball flies off along the
 // tangent and lands; the distance is measured as in a real competition.
 // Everything the headset sees is sent live to the big screen (/hammer/screen/), which draws it from above.
+// There is nothing to point at in the headset: the headset's own recentring (hold the Meta button) puts the circle
+// under your feet again, and the headset's own menu leaves VR.
 import * as THREE from "/vendor/three/three.min.js";
-import { sessionGranted, goInVR } from "/xr-nav.js";
-import { makeBoard, write, SOFT } from "/lab-text.js";
+import { sessionGranted } from "/xr-nav.js";
 import * as P from "/hammer-physics.js";
 import { buildStadium, makeHammer } from "/hammer-scene.js";
 import { connect, pack } from "/hammer-net.js";
@@ -60,22 +61,8 @@ export function startHammer(root, { rec } = {}) {
   trail.frustumCulled = false; field.add(trail);
   const marks = [];
 
-  // ---------- the board: the last throw, and two buttons ----------
+  // the last throw's result (the flag where it landed shows it in the headset; kept here for checking)
   const last = { text: "", sub: "" };
-  const board = makeBoard(0.9, 0.56, (g, W, H, btn) => {
-    const M = 26;
-    let y = write(g, "**Hammer throw**", M, 12, W - 2 * M, { size: 40, face: "serif" });
-    if (last.text) {
-      y = write(g, `**${last.text}**`, M, y + 4, W - 2 * M, { size: 64 });
-      write(g, last.sub, M, y - 8, W - 2 * M, { size: 28, color: SOFT });
-    }
-    const bh = 64, bw = (W - 2 * M - 14) / 2;
-    btn("reset", "Reset position", M, H - bh - 22, bw, bh, { size: 26 });
-    btn("home", "Projects", M + bw + 14, H - bh - 22, bw, bh, { size: 26 });
-  }, { ppm: 800 });
-  board.mesh.position.set(-1.9, 1.35, -2.4); board.mesh.rotation.set(-0.1, Math.atan2(1.9, 2.4), 0, "YXZ");
-  field.add(board.mesh);
-  const pickables = [board.mesh];
 
   // ---------- the hammer's state ----------
   // rest: lying on the ground; held: in a hand; flying; landed (a new hammer comes after NEW_HAMMER s)
@@ -114,7 +101,6 @@ export function startHammer(root, { rec } = {}) {
     else if (!far) { last.text = "Dropped"; last.sub = "Swing it round, then let go."; }
     else if (!m.inSector) { last.text = "Out of the sector"; last.sub = `Speed at release ${speed.toFixed(1)} m/s`; }
     else { last.text = `${m.distance.toFixed(2)} m`; last.sub = `Speed at release ${speed.toFixed(1)} m/s`; }
-    board.redraw();
     if (far) addMark(hit.p, m.inSector ? `${m.distance.toFixed(2)} m` : "Out");
     trackAt = -1; recordFrame(performance.now() / 1000);   // the landing, as the last frame of the record
     const out = { t: "throw", id: throwId, p: pack(release.p), v: pack(release.v), path: lastPath(), land: pack([hit.p[0], hit.p[2]]),
@@ -165,22 +151,16 @@ export function startHammer(root, { rec } = {}) {
   }
 
   // ---------- hands ----------
-  const ray = new THREE.Raycaster(), tmpM = new THREE.Matrix4();
-  const ctrls = [0, 1].map((i) => {
+  [0, 1].forEach((i) => {
     const c = renderer.xr.getController(i), grip = renderer.xr.getControllerGrip(i);
-    const beam = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]),
-      new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5 }));
-    beam.visible = false; c.add(beam);
     const knob = new THREE.Mesh(new THREE.SphereGeometry(0.025, 16, 12), new THREE.MeshStandardMaterial({ color: 0x2a3042, roughness: 0.6 }));
     grip.add(knob);
-    c.userData = { beam, grip, source: null };
+    c.userData = { grip, source: null };
     c.addEventListener("connected", (e) => { c.userData.source = e.data; });
-    c.addEventListener("disconnected", () => { c.userData.source = null; beam.visible = false; if (holder === c) letGo(); });
+    c.addEventListener("disconnected", () => { c.userData.source = null; if (holder === c) letGo(); });
     c.addEventListener("selectstart", () => {
       if (st === "rest" && grab(handOf(c), c)) return;
-      const h = pointAt(c);
-      if (h && st !== "held") press(board.at(h.uv));
-      else if (st === "rest") flash("Reach down to the glowing handle");
+      if (st === "rest") flash("Reach down to the glowing handle");
     });
     c.addEventListener("selectend", () => { if (holder === c) letGo(); });
     rig.add(c, grip);
@@ -193,20 +173,6 @@ export function startHammer(root, { rec } = {}) {
     field.worldToLocal(tmp);
     return [tmp.x, tmp.y, tmp.z];
   }
-  function pointAt(c) {
-    c.updateMatrixWorld(true);
-    tmpM.identity().extractRotation(c.matrixWorld);
-    ray.ray.origin.setFromMatrixPosition(c.matrixWorld);
-    ray.ray.direction.set(0, 0, -1).applyMatrix4(tmpM);
-    return ray.intersectObjects(pickables, false)[0] || null;
-  }
-  function press(id) {
-    if (!id) return;
-    log("press", { id });
-    if (id === "reset") { if (renderer.xr.isPresenting) placeNext = true; else resetView(); }
-    else if (id === "home") { if (renderer.xr.isPresenting) goInVR("/"); else location.href = "/"; }
-  }
-
   // ---------- demo throw (preview, or to try the big screen without a headset) ----------
   // a hand that goes round a small tilted circle (low behind, high in front), keeping a little ahead of the ball,
   // as a person does; after a few seconds it lets go when the ball is heading down the field
@@ -254,7 +220,11 @@ export function startHammer(root, { rec } = {}) {
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true; controls.maxPolarAngle = Math.PI / 2 - 0.02; controls.maxDistance = 120;
   function resetView() { field.position.set(0, 0, 0); field.rotation.set(0, 0, 0); camera.position.set(1.2, 1.7, 3.2); controls.target.set(0, 0.9, -2); controls.update(); }
-  renderer.xr.addEventListener("sessionstart", () => { controls.enabled = false; camera.position.set(0, 0, 0); camera.quaternion.identity(); placeNext = true; ctrls.forEach((c) => (c.userData.beam.visible = true)); });
+  renderer.xr.addEventListener("sessionstart", () => { controls.enabled = false; camera.position.set(0, 0, 0); camera.quaternion.identity(); placeNext = true;
+    // the headset's own recentring (hold the Meta button on the right controller) puts the circle under your feet again
+    const space = renderer.xr.getReferenceSpace();
+    if (space && space.addEventListener) space.addEventListener("reset", () => { placeNext = true; log("recentred"); });
+  });
   renderer.xr.addEventListener("sessionend", () => { if (st === "held") letGo(); controls.enabled = true; resetView(); log("exit"); offer(); });
   root.querySelector(".v3-view").addEventListener("click", resetView);
 
@@ -283,14 +253,6 @@ export function startHammer(root, { rec } = {}) {
       xc.getWorldPosition(head); field.worldToLocal(head);
       xc.getWorldDirection(fwd); yaw = Math.atan2(-fwd.x, -fwd.z) - field.rotation.y;   // 0: facing down the field
       yaw = Math.atan2(Math.sin(yaw), Math.cos(yaw));
-      let hover = null;
-      for (const c of ctrls) {
-        if (!c.userData.source) continue;
-        const h = holder ? null : pointAt(c), { beam } = c.userData;
-        beam.visible = !holder; beam.scale.z = h ? h.distance : 1.2;
-        if (h && !hover) hover = board.at(h.uv);
-      }
-      board.setHover(hover);
     } else { controls.update(); camera.getWorldPosition(head); yaw = 0; }
 
     // the hammer
