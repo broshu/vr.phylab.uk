@@ -4,7 +4,7 @@
 // It opens on "Live": seen from straight above (with a little perspective), a 3D athlete does what the student in the headset is doing right
 // now (moved by the headset and the controller), swings the hammer and lets go, and the ball leaves a line behind it:
 // round and round while it is swung, then out after the release.
-// Every throw is kept with its record (the head, the hand and the ball, 60 times a second, from the swinging until the
+// Every throw is kept with its record (the head, the hand and the ball every frame, the ball four times a frame while swung, from the swinging until the
 // ball lands). The list on the left shows the throws by time; pick one and it is replayed the same way, slower if you
 // like. Seen from above, gravity only changes the height, so the line after the release simply goes on along the
 // tangent of the circle: nothing is drawn for that, it is where the ball went.
@@ -25,19 +25,20 @@ const SPEEDS = [0.25, 0.5, 1];
 const HEAD = [0, 1.65, 0];
 
 // ---------- a frame of a throw's record ----------
-// [t, 0 swinging / 1 in the air, hand x y z, ball x y z, head x y z, the way the head faces (0: down the field)]
+// [t, 0 swinging / 1 in the air, hand x y z, ball x y z, head x y z, the way the head faces (0: down the field),
+//  then, while swinging, the ball's points since the frame before (x y z each), for a round line]
 const F = { t: 0, st: 1, h: 2, b: 5, e: 8, y: 11 };
 const v3 = (f, i) => [f[i], f[i + 1], f[i + 2]];
 export function frameAt(track, t) {
   if (!track.length) return null;
-  if (t <= track[0][0]) return track[0];
+  if (t <= track[0][0]) return track[0].slice(0, 12);
   const n = track.length;
-  if (t >= track[n - 1][0]) return track[n - 1];
+  if (t >= track[n - 1][0]) return track[n - 1].slice(0, 12);
   let lo = 0, hi = n - 1;
   while (hi - lo > 1) { const m = (lo + hi) >> 1; if (track[m][0] <= t) lo = m; else hi = m; }
   const a = track[lo], b = track[hi], k = (t - a[0]) / (b[0] - a[0] || 1);
-  if (a[F.st] !== b[F.st]) return k < 0.5 ? a : b;      // never blend across the release
-  const out = a.map((x, i) => x + (b[i] - x) * k);
+  if (a[F.st] !== b[F.st]) return (k < 0.5 ? a : b).slice(0, 12);      // never blend across the release
+  const out = a.slice(0, 12).map((x, i) => x + (b[i] - x) * k);
   let dy = b[F.y] - a[F.y]; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); out[F.y] = a[F.y] + dy * k;
   out[F.st] = a[F.st];
   return out;
@@ -250,8 +251,8 @@ export function startScreen(root) {
     pose = m;
     const busy = m.s === "held" || m.s === "flying";
     if (m.s === "held" && lastState !== "held") { live = []; liveT0 = performance.now() / 1000; if (mode === "live") goHome(); }
-    if (busy && m.h && m.b) live.push([performance.now() / 1000 - liveT0, m.s === "held" ? 0 : 1, ...m.h, ...m.b, ...(m.e || HEAD), m.y || 0]);
-    if (live.length > 2400) live.shift();
+    if (busy && m.h && m.b) live.push([performance.now() / 1000 - liveT0, m.s === "held" ? 0 : 1, ...m.h, ...m.b, ...(m.e || HEAD), m.y || 0, ...(Array.isArray(m.m) ? m.m : [])]);
+    if (live.length > 4000) live.shift();
     lastState = m.s;
   }
 
@@ -314,7 +315,12 @@ export function startScreen(root) {
   /** The ball's line up to time t: white while it is swung round, yellow after it is let go, a dot at the release. */
   function trail(track, t, endText) {
     const spin = [], fly = [];
-    for (const q of track) { if (q[0] > t) break; (q[F.st] ? fly : spin).push([q[F.b], q[F.b + 2]]); }
+    for (const q of track) {
+      if (q[0] > t) break;
+      const to = q[F.st] ? fly : spin;
+      for (let i = 12; i + 2 < q.length; i += 3) to.push([q[i], q[i + 2]]);   // the ball between this frame and the one before
+      to.push([q[F.b], q[F.b + 2]]);
+    }
     const f = frameAt(track, t);
     if (f) (f[F.st] ? fly : spin).push([f[F.b], f[F.b + 2]]);
     line(spin, SPIN, 3);

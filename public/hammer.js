@@ -20,8 +20,10 @@ const PICK_Y = 0.95;          // and lower than this (m): bend down to it, no ne
 const NEW_HAMMER = 1.6;       // seconds after a landing until a new hammer lies by your feet
 const KEEP_MARKS = 8;         // landed hammers left on the field, with their distance
 const PATH_S = 3;             // seconds of the ball's path kept for the big screen
-const TRACK_HZ = 60, TRACK_HELD_S = 15; // the record of a throw for the big screen's replay: 60 frames a second, the last 15 s of swinging
-const POSE_HZ = 60;           // the live view on the big screen while the hammer is held or flying (twice a second otherwise)
+const TRACK_HELD_S = 15;      // the record of a throw for the big screen's replay: every frame, the last 15 s of swinging
+// While the hammer is swung, the ball is worked out 12 times a frame; four of those go to the big screen with every
+// frame (the ball's line stays round however fast the swing). The headset is asked for 90 frames a second.
+const FRAME_RATE = 90;
 
 export function startHammer(root, { rec } = {}) {
   root.classList.add("v3");
@@ -126,27 +128,30 @@ export function startHammer(root, { rec } = {}) {
   const link = connect("headset", {
     onStatus: (x) => { netEl.textContent = x === "online" ? "Big screen: linked" : x === "replaced" ? "Big screen: another headset took over" : "Big screen: connecting"; },
   });
-  let poseDue = 0;                       // when the next pose is due (a schedule, so the rate holds whatever the headset's frame rate)
+  let poseDue = 0, poseMid = [], trackMid = [];   // poseDue: the next pose when nothing is happening; the ball between frames, not sent yet
   const head = new THREE.Vector3();
   function sendPose(now) {
     const busy = st === "held" || st === "flying";
-    const period = busy ? 1 / POSE_HZ : 0.5;
-    if (poseDue > now + period) poseDue = now;   // the rate has just gone up (the hammer was picked up): send now
-    if (now < poseDue - 0.002) return;
-    poseDue = Math.max(poseDue + period, now);
+    if (!busy) { if (now < poseDue) return; poseDue = now + 0.5; }   // every frame while busy, twice a second otherwise
+    else poseDue = 0;
     const hp = st === "held" ? hammerHand : s.handle;
-    link.send({ t: "pose", s: st, h: pack(hp), b: pack(s.p), e: pack(headAt()), y: Math.round(yaw * 100) / 100 });
+    const m = { t: "pose", s: st, h: pack(hp), b: pack(s.p), e: pack(headAt()), y: Math.round(yaw * 100) / 100 };
+    if (st === "held" && poseMid.length > 3) m.m = poseMid.slice(0, -3).map(r2);   // the ball between this frame and the last one sent
+    poseMid = [];
+    link.send(m);
   }
   // where the student's head is, in the circle's frame (in the preview: a student standing in the middle of the circle)
   const headAt = () => (renderer.xr.isPresenting ? [head.x, head.y, head.z] : [0, 1.65, 0]);
   // one frame of the throw's record: [time (s), 0 held / 1 in the air, hand x y z, ball x y z, head x y z, the way the head faces]
   const r2 = (x) => Math.round(x * 100) / 100;
   function recordFrame(now) {
-    const period = 1 / TRACK_HZ;           // trackAt: when the next frame is due (-1: now)
-    if (trackAt >= 0 && now < trackAt - 0.002) return;
-    trackAt = trackAt < 0 ? now + period : Math.max(trackAt + period, now);
+    if (trackAt >= 0 && now - trackAt < 0.004) return;    // one frame of the record per rendered frame
+    trackAt = now;
     const hp = st === "held" ? hammerHand : s.p, e = headAt();
-    track.push([r2(now - trackT0), st === "held" ? 0 : 1, ...hp.map(r2), ...s.p.map(r2), ...e.map(r2), r2(yaw)]);
+    // while swung, the ball's points between frames follow the frame (x y z each, before this frame's ball)
+    const mid = st === "held" && trackMid.length > 3 ? trackMid.slice(0, -3).map(r2) : [];
+    trackMid = [];
+    track.push([r2(now - trackT0), st === "held" ? 0 : 1, ...hp.map(r2), ...s.p.map(r2), ...e.map(r2), r2(yaw), ...mid]);
     if (st === "held") while (track.length && track[track.length - 1][0] - track[0][0] > TRACK_HELD_S) track.shift();
   }
 
@@ -221,6 +226,11 @@ export function startHammer(root, { rec } = {}) {
   controls.enableDamping = true; controls.maxPolarAngle = Math.PI / 2 - 0.02; controls.maxDistance = 120;
   function resetView() { field.position.set(0, 0, 0); field.rotation.set(0, 0, 0); camera.position.set(1.2, 1.7, 3.2); controls.target.set(0, 0.9, -2); controls.update(); }
   renderer.xr.addEventListener("sessionstart", () => { controls.enabled = false; camera.position.set(0, 0, 0); camera.quaternion.identity(); placeNext = true;
+    // ask for 90 frames a second where the headset offers it (Quest: 72 by default)
+    const session = renderer.xr.getSession();
+    const rates = session && session.supportedFrameRates ? Array.from(session.supportedFrameRates) : [];
+    const want = rates.filter((r) => r <= FRAME_RATE).sort((a, b) => b - a)[0];
+    if (want && session.updateTargetFrameRate) session.updateTargetFrameRate(want).catch(() => {});
     // the headset's own recentring (hold the Meta button on the right controller) puts the circle under your feet again
     const space = renderer.xr.getReferenceSpace();
     if (space && space.addEventListener) space.addEventListener("reset", () => { placeNext = true; log("recentred"); });
@@ -258,7 +268,9 @@ export function startHammer(root, { rec } = {}) {
     // the hammer
     if (st === "held") {
       const hand = demo ? demoHand(dt) : handOf(holder);
-      const pull = P.stepSwing(s, handPrev, hand, dt);
+      const mid = [];
+      const pull = P.stepSwing(s, handPrev, hand, dt, 12, mid);
+      poseMid.push(...mid); trackMid.push(...mid);
       handPrev = hand; hammerHand = hand;
       path.push([s.p[0], s.p[1], s.p[2], now]);
       if (path.length > 600) path.splice(0, path.length - 600);

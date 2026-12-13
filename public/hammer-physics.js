@@ -42,7 +42,7 @@ export function restingHammer(handle = [0.45, 0, -0.2], dir = [0.93, 0.37]) {
  * sphere of radius WIRE round the hand), then the ground. The new velocity is the change of position over the step.
  * Returns the mean pull of the wire in newtons (0 when slack), for the controller's vibration.
  */
-export function stepSwing(s, h0, h1, dt, n = 12) {
+export function stepSwing(s, h0, h1, dt, n = 12, out = null) {
   const ds = dt / n;
   let pull = 0;
   for (let i = 1; i <= n; i++) {
@@ -59,6 +59,7 @@ export function stepSwing(s, h0, h1, dt, n = 12) {
     if (s.p[1] < BALL_R) { s.p[1] = BALL_R; ground = true; }
     for (let k = 0; k < 3; k++) s.v[k] = (s.p[k] - prev[k]) / ds;
     if (ground) { const fr = Math.max(0, 1 - 0.8 * ds); s.v[0] *= fr; s.v[2] *= fr; } // dragged over the concrete
+    if (out && i % 3 === 0) out.push(s.p[0], s.p[1], s.p[2]);   // the ball four times a frame (for the big screen's line)
   }
   return pull / n;
 }
