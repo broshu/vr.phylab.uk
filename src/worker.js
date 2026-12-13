@@ -1,6 +1,7 @@
 // vr.phylab.uk — the Worker. Everything in public/ is served as static files; only /api/* comes here first.
 // /api/radio: the flowerpot case's radio (see radio.js). /api/duel:
 // a WebSocket to the Duel lobby (one Durable Object for the whole site, like the one game hall of old QQ games).
+// /api/hammer: the Hammer throw room (see HammerRoom at the end): the headset sends, the big screens watch.
 //
 // The lobby has a few tables with two seats each. A player only gives a name (chosen from a list on the page) and a
 // random id kept in the browser, so there is no account. Sitting down is "ready"; when both seats of a table are
@@ -20,6 +21,10 @@ export default {
     if (url.pathname === "/api/duel") {
       if (request.headers.get("Upgrade") !== "websocket") return new Response("This address takes a WebSocket.", { status: 426 });
       return env.LOBBY.get(env.LOBBY.idFromName("duel")).fetch(request);
+    }
+    if (url.pathname === "/api/hammer") {
+      if (request.headers.get("Upgrade") !== "websocket") return new Response("This address takes a WebSocket.", { status: 426 });
+      return env.HAMMER.get(env.HAMMER.idFromName("hammer")).fetch(request);
     }
     if (url.pathname === "/api/radio") return radio(request, env);
     if (url.pathname === "/__hit") return hit(request, env);
@@ -182,6 +187,66 @@ export class Lobby extends DurableObject {
     for (const p of this.players.values()) {
       if (!p.ws) continue;
       this.send(p, { t: "lobby", tables, me: p.table === null ? null : { table: p.table, seat: p.seat }, online: this.players.size });
+    }
+  }
+}
+
+// ---------- Hammer throw ----------
+// One room for the whole site: only one student throws at a time, so nobody types a room code. The page in the headset
+// joins as "headset" (a newer headset takes over from an older one), the big-screen pages as "screen". The room passes
+// what the headset sends on to the screens, and keeps the lesson's throws so a screen opened later still shows them.
+const HAMMER_KEEP = 60, HAMMER_RELAY = new Set(["pose", "release", "throw"]);
+export class HammerRoom extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.headset = null; this.screens = new Set(); this.throws = null;
+  }
+  async load() { if (!this.throws) this.throws = (await this.ctx.storage.get("throws")) || []; return this.throws; }
+
+  async fetch(request) {
+    const role = new URL(request.url).searchParams.get("role") === "headset" ? "headset" : "screen";
+    const [client, ws] = Object.values(new WebSocketPair());
+    ws.accept();
+    await this.load();
+    if (role === "headset") {
+      if (this.headset) try { this.headset.close(4000, "another headset took over"); } catch (err) { /* gone */ }
+      this.headset = ws;
+      this.toScreens({ t: "headset", on: true });
+    } else {
+      this.screens.add(ws);
+      this.sendTo(ws, { t: "hello", headset: !!this.headset, throws: this.throws });
+    }
+    ws.addEventListener("message", (e) => {
+      if (typeof e.data !== "string" || e.data.length > 32000) return;
+      let m; try { m = JSON.parse(e.data); } catch (err) { return; }
+      this.onMessage(ws, role, m, e.data);
+    });
+    const closed = () => {
+      if (role === "headset" && this.headset === ws) { this.headset = null; this.toScreens({ t: "headset", on: false }); }
+      this.screens.delete(ws);
+    };
+    ws.addEventListener("close", closed);
+    ws.addEventListener("error", closed);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  sendTo(ws, m) { try { ws.send(typeof m === "string" ? m : JSON.stringify(m)); } catch (err) { /* closing */ } }
+  toScreens(m) { const s = typeof m === "string" ? m : JSON.stringify(m); for (const ws of this.screens) this.sendTo(ws, s); }
+
+  async onMessage(ws, role, m, raw) {
+    if (role === "headset") {
+      if (ws !== this.headset || !HAMMER_RELAY.has(m.t)) return;
+      if (m.t !== "throw") { this.toScreens(raw); return; }
+      // keep the throw (without the ball's path, which only the moment of the release needs)
+      const { path, ...keep } = m;
+      keep.at = Date.now();
+      this.toScreens(keep);
+      this.throws = (await this.load()).concat(keep).slice(-HAMMER_KEEP);
+      await this.ctx.storage.put("throws", this.throws);
+    } else if (m.t === "clear") {
+      this.throws = [];
+      await this.ctx.storage.put("throws", this.throws);
+      this.toScreens({ t: "cleared" });
     }
   }
 }

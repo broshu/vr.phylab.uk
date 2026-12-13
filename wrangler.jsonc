@@ -15,10 +15,10 @@
   // Workers AI, for the radio of the flowerpot case (/api/radio: speech to words, Control's answer, words to speech)
   "ai": { "binding": "AI" },
   "durable_objects": {
-    "bindings": [{ "name": "LOBBY", "class_name": "Lobby" }]
+    "bindings": [{ "name": "LOBBY", "class_name": "Lobby" }, { "name": "HAMMER", "class_name": "HammerRoom" }]
   },
   "migrations": [
-    { "tag": "v1", "new_sqlite_classes": ["Lobby"] }
+    { "tag": "v1", "new_sqlite_classes": ["Lobby"] }, { "tag": "v2", "new_sqlite_classes": ["HammerRoom"] }
   ],
   "routes": [
     { "pattern": "vr.phylab.uk", "custom_domain": true }

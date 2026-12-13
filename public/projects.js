@@ -8,4 +8,5 @@ export const PROJECTS = [
   { slug: "duel",    title: "Duel",    blurb: "Two players. Shield yourself with an electric or a magnetic field and fire charges at each other.", developing: true },
   { slug: "crystal", title: "Crystal unit cells", blurb: "Take one unit cell out of a crystal and see how much of each atom really belongs to it.", developing: true },
   { slug: "cabinet", title: "Crystal cabinet", blurb: "Nine crystals in a cabinet. Take one out and zoom from the object down to its atoms.", developing: true },
+  { slug: "hammer",  title: "Hammer throw", blurb: "Pick up a hammer in a stadium, swing it round and let go. The big screen shows from above which way it flies.", developing: true },
 ];
