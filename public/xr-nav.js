@@ -50,7 +50,7 @@ export async function vrLinks(container) {
   if (!ok) return;
   container.addEventListener("click", async (e) => {
     const a = e.target.closest("a[href]");
-    if (!a || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (!a || a.hasAttribute("data-novr") || e.ctrlKey || e.metaKey || e.shiftKey) return; // data-novr: an ordinary link (e.g. a big-screen page)
     e.preventDefault();
     try {
       const session = await xr.requestSession("immersive-vr", { optionalFeatures: ["hand-tracking"] });

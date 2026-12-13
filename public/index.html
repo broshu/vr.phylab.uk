@@ -22,8 +22,12 @@
   import { PROJECTS } from "/projects.js";
   import { vrLinks } from "/xr-nav.js";
   vrLinks(document.getElementById("projects"));
-  document.getElementById("projects").innerHTML = PROJECTS.map((p) =>
-    `<a class="box" href="/${p.slug}/"><span class="box-media"><img class="box-cover" src="/covers/${p.slug}.jpg" alt="" width="960" height="540" loading="lazy">${p.developing ? `<span class="box-tag">In development</span>` : ""}</span><span class="box-body"><span class="box-title">${p.title}</span><span class="box-blurb">${p.blurb}</span><span class="box-go">${p.developing ? "Preview" : "Open"} ›</span></span></a>`).join("");
+  const media = (p) => `<span class="box-media"><img class="box-cover" src="/covers/${p.slug}.jpg" alt="" width="960" height="540" loading="lazy">${p.developing ? `<span class="box-tag">In development</span>` : ""}</span>`;
+  const text = (p) => `<span class="box-title">${p.title}</span><span class="box-blurb">${p.blurb}</span>`;
+  document.getElementById("projects").innerHTML = PROJECTS.map((p) => p.screen
+    // a project with a big-screen page: the headset and the classroom screen both open this page, and each picks its own link
+    ? `<div class="box box-two"><a class="box-main" href="/${p.slug}/">${media(p)}<span class="box-body">${text(p)}</span></a><span class="box-links"><a class="box-go box-link" href="/${p.slug}/">VR ›</a><a class="box-go box-link" href="/${p.slug}/screen/" data-novr>Screen ›</a></span></div>`
+    : `<a class="box" href="/${p.slug}/">${media(p)}<span class="box-body">${text(p)}<span class="box-go">${p.developing ? "Preview" : "Open"} ›</span></span></a>`).join("");
 </script>
 </body>
 </html>

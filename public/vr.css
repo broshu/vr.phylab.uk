@@ -39,6 +39,13 @@ body.home { min-height: 100vh; }
 .box-title { font: 600 2.2rem var(--serif); }
 .box-blurb { font-size: 1.2rem; color: var(--ink-soft); flex: 1; }
 .box-go { font-weight: 700; font-size: 1.2rem; color: var(--accent); }
+/* a box with two links (VR on the left, Screen on the right) */
+.box-main { display: flex; flex-direction: column; flex: 1; text-decoration: none; color: inherit; }
+.box-two .box-body { padding-bottom: 12px; }
+.box-links { display: flex; justify-content: space-between; gap: 16px; padding: 0 26px 22px; }
+.box-link { text-decoration: none; padding: 10px 22px; border: 2px solid var(--accent-soft); border-radius: 12px; }
+.box-link:hover, .box-link:focus-visible { border-color: var(--accent); background: var(--accent-soft); outline: none; }
+.box-two:hover, .box-two:focus-within { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
 .menu-foot { margin-top: 40px; color: var(--ink-soft); font-size: 1rem; }
 
 /* ---------- a project page: the 3D space fills the window ---------- */
