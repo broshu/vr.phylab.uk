@@ -12,7 +12,7 @@ const TEX = "/hammer/textures/";
 export const TRACK = { straight: 84.39, r: 36.5, lanes: 8, lane: 1.22 };
 export const TRACK_Z = -38;              // the centre of the track, from the centre of the circle
 const ROWS_START = TRACK.r + TRACK.lanes * TRACK.lane + 7; // the front of the stands, from the track's centre line
-const SKY = null;                        // a sky picture that wraps left to right (none yet: a painted gradient)
+const SKY = "sky.jpg";                   // a sky picture that wraps left to right (null: a painted gradient)
 
 const loader = new THREE.TextureLoader();
 const cache = new Map();
@@ -114,7 +114,7 @@ export function buildStadium({ top = false } = {}) {
     const skyGeo = new THREE.SphereGeometry(900, 48, 24, 0, Math.PI * 2, 0, Math.PI / 2 + 0.05);
     let skyMat;
     if (SKY) {
-      const t = tex(SKY, { repeat: false }); t.wrapS = THREE.RepeatWrapping; t.repeat.set(2, 1);
+      const t = tex(SKY, { repeat: false }); t.wrapS = THREE.RepeatWrapping; t.repeat.set(2, 1);   // top of the picture at the top of the dome, its bottom at the rim
       skyMat = new THREE.MeshBasicMaterial({ map: t, side: THREE.BackSide, fog: false, depthWrite: false });
     } else {
       const col = [], p = skyGeo.attributes.position, c = new THREE.Color();
@@ -129,7 +129,8 @@ export function buildStadium({ top = false } = {}) {
   far.rotation.x = -Math.PI / 2; far.position.set(0, -0.05, TRACK_Z); group.add(far);
 
   // the infield: grass, with mowing stripes across the field (darker every other 8 m)
-  const grass = flatShape(stadiumPath(TRACK.r), lam({ map: tex("grass.jpg", { tile: 5 }) }), 0);
+  // (the big screen's top view, close up, gets the sharper grass and concrete pictures made for looking straight down)
+  const grass = flatShape(stadiumPath(TRACK.r), lam({ map: top ? tex("grass_top.jpg", { tile: 4 }) : tex("grass.jpg", { tile: 5 }) }), 0);
   group.add(grass);
   const stripes = new THREE.Group(), stripeMat = decal({ color: 0x000000, transparent: true, opacity: 0.07, depthWrite: false });
   for (let z = -TRACK.straight / 2 - 8; z < TRACK.straight / 2 + 8; z += 16) {
@@ -176,9 +177,9 @@ export function buildStadium({ top = false } = {}) {
   }
 
   // the throwing area: a concrete pad inside the net, the circle's rim, and the short white lines either side of it
-  const pad = new THREE.Mesh(new THREE.CircleGeometry(CAGE_R + 0.3, 64), decal({ map: tex("concrete.jpg", { tile: 2.5 }) }));
+  const pad = new THREE.Mesh(new THREE.CircleGeometry(CAGE_R + 0.3, 64), decal({ map: top ? tex("concrete_top.jpg", { tile: 2 }) : tex("concrete.jpg", { tile: 2.5 }) }));
   pad.rotation.x = -Math.PI / 2; pad.position.y = 0.012; group.add(pad);
-  const inner = new THREE.Mesh(new THREE.CircleGeometry(CIRCLE_R, 64), decal({ map: tex("concrete.jpg", { tile: 1.5 }), color: 0x9c9c9c, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
+  const inner = new THREE.Mesh(new THREE.CircleGeometry(CIRCLE_R, 64), decal({ map: top ? tex("concrete_top.jpg", { tile: 1.5 }) : tex("concrete.jpg", { tile: 1.5 }), color: 0x9c9c9c, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
   inner.rotation.x = -Math.PI / 2; inner.position.y = 0.016; group.add(inner);
   const rim = new THREE.Mesh(new THREE.RingGeometry(CIRCLE_R, CIRCLE_R + 0.035, 96), decal({ color: 0xf4f4f0, polygonOffsetFactor: -6, polygonOffsetUnits: -6 }));
   rim.rotation.x = -Math.PI / 2; rim.position.y = 0.02; group.add(rim);
