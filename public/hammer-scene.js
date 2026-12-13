@@ -224,7 +224,7 @@ export function buildStadium({ top = false } = {}) {
     post.position.set(CAGE_R * Math.sin(th) * 1.01, CAGE_H / 2, CAGE_R * Math.cos(th) * 1.01); group.add(post);
   }
   if (top) {
-    net.material.opacity = 1;
+    net.visible = false;          // the big screen draws the net's strands itself (see hammer-screen.js)
     // from straight above the net's walls are seen nearly edge on, so its top edge is drawn as a bar: it shows the
     // net's shape, and being nearer the camera it looks wider than the net's foot (the perspective)
     const pts = [];

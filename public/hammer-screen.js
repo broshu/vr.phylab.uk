@@ -349,6 +349,29 @@ export function startScreen(root) {
       g.lineWidth = 6; g.strokeStyle = "rgba(20,24,36,0.85)"; g.strokeText(text, tx, ty); g.fillStyle = INK; g.fillText(text, tx, ty);
     }
   }
+  // The net, drawn on the overlay: from straight above its walls are seen nearly edge on, so the net picture used in
+  // the headset thins out to nothing; here each strand is a line. The foot of the net is a circle of 3.5 m, its top
+  // (nearer the camera) a wider circle, and the strands run between them: up the wall every 0.35 m round it, and
+  // round it every 0.5 m up.
+  const netLines = (() => {
+    const span = 2 * Math.PI - 2 * P.CAGE_OPEN, th0 = Math.PI + P.CAGE_OPEN, at = (th, y) => [P.CAGE_R * Math.sin(th), y, P.CAGE_R * Math.cos(th)];
+    const up = [], round = [], foot = [], top = [], nUp = Math.round((P.CAGE_R * span) / 0.35), nTh = 96;
+    for (let i = 0; i <= nUp; i++) { const th = th0 + (span * i) / nUp; up.push([at(th, 0), at(th, P.CAGE_H)]); }
+    for (let y = 0.5; y < P.CAGE_H; y += 0.5) { const r = []; for (let i = 0; i <= nTh; i++) r.push(at(th0 + (span * i) / nTh, y)); round.push(r); }
+    for (let i = 0; i <= nTh; i++) { foot.push(at(th0 + (span * i) / nTh, 0)); top.push(at(th0 + (span * i) / nTh, P.CAGE_H)); }
+    return { up, round, band: foot.concat(top.reverse()) };
+  })();
+  function drawNet() {
+    const pt = (q) => px(q[0], q[2], q[1]);
+    g.save();
+    g.beginPath(); netLines.band.forEach((q, i) => { const [a, b] = pt(q); if (i) g.lineTo(a, b); else g.moveTo(a, b); }); g.closePath();
+    g.fillStyle = "rgba(18,22,30,0.28)"; g.fill();
+    g.beginPath();
+    for (const [p0, p1] of netLines.up) { const [a, b] = pt(p0), [c, d] = pt(p1); g.moveTo(a, b); g.lineTo(c, d); }
+    for (const r of netLines.round) r.forEach((q, i) => { const [a, b] = pt(q); if (i) g.lineTo(a, b); else g.moveTo(a, b); });
+    g.strokeStyle = "rgba(235,240,245,0.5)"; g.lineWidth = 1; g.stroke();
+    g.restore();
+  }
   /** The distance of each arc (every 10 m), written beside the sector lines, since the field's own signs don't show from above. */
   function arcLabels() {
     g.font = "700 22px Arial, Helvetica, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
@@ -415,6 +438,7 @@ export function startScreen(root) {
     }
     renderer.render(scene, cam);
     g.clearRect(0, 0, W, H);
+    drawNet();
     arcLabels();
     draw2D();
   });
