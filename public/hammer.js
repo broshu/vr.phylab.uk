@@ -19,7 +19,8 @@ const PICK_Y = 0.95;          // and lower than this (m): bend down to it, no ne
 const NEW_HAMMER = 1.6;       // seconds after a landing until a new hammer lies by your feet
 const KEEP_MARKS = 8;         // landed hammers left on the field, with their distance
 const PATH_S = 3;             // seconds of the ball's path kept for the big screen
-const TRACK_HZ = 30, TRACK_HELD_S = 15; // the record of a throw for the big screen's replay: 30 frames a second, the last 15 s of swinging
+const TRACK_HZ = 60, TRACK_HELD_S = 15; // the record of a throw for the big screen's replay: 60 frames a second, the last 15 s of swinging
+const POSE_HZ = 60;           // the live view on the big screen while the hammer is held or flying (twice a second otherwise)
 
 export function startHammer(root, { rec } = {}) {
   root.classList.add("v3");
@@ -139,12 +140,14 @@ export function startHammer(root, { rec } = {}) {
   const link = connect("headset", {
     onStatus: (x) => { netEl.textContent = x === "online" ? "Big screen: linked" : x === "replaced" ? "Big screen: another headset took over" : "Big screen: connecting"; },
   });
-  let sentAt = 0;
+  let poseDue = 0;                       // when the next pose is due (a schedule, so the rate holds whatever the headset's frame rate)
   const head = new THREE.Vector3();
   function sendPose(now) {
     const busy = st === "held" || st === "flying";
-    if (now - sentAt < (busy ? 1 / 30 : 0.5)) return;
-    sentAt = now;
+    const period = busy ? 1 / POSE_HZ : 0.5;
+    if (poseDue > now + period) poseDue = now;   // the rate has just gone up (the hammer was picked up): send now
+    if (now < poseDue - 0.002) return;
+    poseDue = Math.max(poseDue + period, now);
     const hp = st === "held" ? hammerHand : s.handle;
     link.send({ t: "pose", s: st, h: pack(hp), b: pack(s.p), e: pack(headAt()), y: Math.round(yaw * 100) / 100 });
   }
@@ -153,8 +156,9 @@ export function startHammer(root, { rec } = {}) {
   // one frame of the throw's record: [time (s), 0 held / 1 in the air, hand x y z, ball x y z, head x y z, the way the head faces]
   const r2 = (x) => Math.round(x * 100) / 100;
   function recordFrame(now) {
-    if (now - trackAt < 1 / TRACK_HZ - 0.002) return;
-    trackAt = now;
+    const period = 1 / TRACK_HZ;           // trackAt: when the next frame is due (-1: now)
+    if (trackAt >= 0 && now < trackAt - 0.002) return;
+    trackAt = trackAt < 0 ? now + period : Math.max(trackAt + period, now);
     const hp = st === "held" ? hammerHand : s.p, e = headAt();
     track.push([r2(now - trackT0), st === "held" ? 0 : 1, ...hp.map(r2), ...s.p.map(r2), ...e.map(r2), r2(yaw)]);
     if (st === "held") while (track.length && track[track.length - 1][0] - track[0][0] > TRACK_HELD_S) track.shift();

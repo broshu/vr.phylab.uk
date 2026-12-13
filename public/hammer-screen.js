@@ -4,7 +4,7 @@
 // It opens on "Live": seen from straight above (with a little perspective), a 3D athlete does what the student in the headset is doing right
 // now (moved by the headset and the controller), swings the hammer and lets go, and the ball leaves a line behind it:
 // round and round while it is swung, then out after the release.
-// Every throw is kept with its record (the head, the hand and the ball, 30 times a second, from the swinging until the
+// Every throw is kept with its record (the head, the hand and the ball, 60 times a second, from the swinging until the
 // ball lands). The list on the left shows the throws by time; pick one and it is replayed the same way, slower if you
 // like. Seen from above, gravity only changes the height, so the line after the release simply goes on along the
 // tangent of the circle: nothing is drawn for that, it is where the ball went.
@@ -251,7 +251,7 @@ export function startScreen(root) {
     const busy = m.s === "held" || m.s === "flying";
     if (m.s === "held" && lastState !== "held") { live = []; liveT0 = performance.now() / 1000; if (mode === "live") goHome(); }
     if (busy && m.h && m.b) live.push([performance.now() / 1000 - liveT0, m.s === "held" ? 0 : 1, ...m.h, ...m.b, ...(m.e || HEAD), m.y || 0]);
-    if (live.length > 900) live.shift();
+    if (live.length > 2400) live.shift();
     lastState = m.s;
   }
 
@@ -272,9 +272,16 @@ export function startScreen(root) {
   }
 
   // ---------- drawing ----------
+  // a smooth curve through the points (Catmull-Rom, drawn as Bézier pieces), so the ball's round path looks round
+  // between the samples without sending more of them
   function line(pts, color, width) {
     if (pts.length < 2) return;
-    g.beginPath(); pts.forEach(([x, z], i) => { const [a, b] = px(x, z); if (i) g.lineTo(a, b); else g.moveTo(a, b); });
+    const q = pts.map(([x, z]) => px(x, z)), n = q.length;
+    g.beginPath(); g.moveTo(q[0][0], q[0][1]);
+    for (let i = 0; i < n - 1; i++) {
+      const p0 = q[Math.max(0, i - 1)], p1 = q[i], p2 = q[i + 1], p3 = q[Math.min(n - 1, i + 2)];
+      g.bezierCurveTo(p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6, p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6, p2[0], p2[1]);
+    }
     g.strokeStyle = color; g.lineWidth = width; g.lineJoin = "round"; g.lineCap = "round"; g.stroke();
   }
   function dot(x, z, r, color) { const [a, b] = px(x, z); g.beginPath(); g.arc(a, b, r, 0, 2 * Math.PI); g.fillStyle = color; g.fill(); g.lineWidth = 2; g.strokeStyle = "#1a2030"; g.stroke(); }
