@@ -2,7 +2,7 @@
 //
 // The model is "Male Base Mesh" by Orange Juice Games (public domain, CC0 1.0), taken from
 // github.com/BoQsc/Godot-Male-Base-Mesh and kept as /hammer/models/athlete.glb. It has a skeleton but no colours, so
-// the shirt, skin, trousers and shoes are painted here from the bone each part of the body moves with.
+// the vest, skin, shorts and shoes are painted here from the bone each part of the body moves with.
 // What moves it: the whole body stands under the headset and turns to face the hands (a thrower faces the hammer),
 // the head turns the way the headset looks, and both arms reach for the handle (two-bone reach, elbows bending down
 // and out).
@@ -13,13 +13,15 @@ export const MODEL_URL = "/hammer/models/athlete.glb";
 const EYE = 1.62;
 const GRIP = 0.08;             // from the wrist to the middle of the grip
 const LEAN = 0.35;             // how far the body may move toward hands it can't otherwise reach              // the model is scaled so its eyes are about this high
-const SHIRT = 0x2f6fd6, SKIN = 0xe2b48c, TROUSERS = 0x2a2f3a, SHOES = 0xe8e8e8, HAIR = 0x2b1d14;
+// dressed as a thrower: a sleeveless vest, shorts, bare arms and lower legs, throwing shoes
+const SHIRT = 0x2f6fd6, SKIN = 0xe2b48c, TROUSERS = 0x1d2433, SHOES = 0xe8e8e8, HAIR = 0x2b1d14;
 function partColour(name) {
   if (/^(spine005|spine004)$/.test(name)) return SKIN;                          // head and neck
-  if (/^(forearm|hand|f_|thumb|palm)/.test(name)) return SKIN;                  // short sleeves
-  if (/^(spine00[1-3]|shoulder|upper_arm|breast)/.test(name)) return SHIRT;
+  if (/^(upper_arm|forearm|hand|f_|thumb|palm)/.test(name)) return SKIN;        // bare arms
+  if (/^(spine00[1-3]|shoulder|breast)/.test(name)) return SHIRT;
   if (/^(foot|toe|heel)/.test(name)) return SHOES;
-  return TROUSERS;                                                              // hips and legs
+  if (/^shin/.test(name)) return SKIN;                                          // bare below the knee
+  return TROUSERS;                                                              // hips and thighs: shorts
 }
 
 /**
@@ -67,8 +69,6 @@ export function makeModelAthlete(scene) {
   const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.42, 32), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25, depthWrite: false }));
   shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.02;
   body.add(shadow);
-  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.09, 0.1), new THREE.MeshLambertMaterial({ color: 0x202430 }));   // the headset
-  group.add(visor);
 
   // reusable scratch
   const A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3(), D = new THREE.Vector3(), T = new THREE.Vector3();
@@ -122,8 +122,7 @@ export function makeModelAthlete(scene) {
     let fx = h[0] - mid0[0], fz = h[2] - mid0[1]; const fl = Math.hypot(fx, fz);
     if (fl > 0.12) { fx /= fl; fz /= fl; } else { fx = fy[0]; fz = fy[1]; }
     bodyYaw = Math.atan2(fx, fz);
-    // a shorter headset means bent knees: lower the body (never raise it above standing)
-    inner.position.y = -feet * s - Math.max(0, Math.min(0.5, EYE - e[1]));
+    // the feet always stand on the ground: a shorter student, or one bending down, still shows as a thrower standing
     // pose it; if the hands can't reach the handle, move the body toward it (the thrower leans out) and pose again
     let shift = 0;
     for (let pass = 0; pass < 2; pass++) {
@@ -131,7 +130,6 @@ export function makeModelAthlete(scene) {
       if (miss < 0.01 || shift >= LEAN) break;
       shift = Math.min(LEAN, shift + miss);
     }
-    visor.position.set(e[0] + fy[0] * 0.09, e[1], e[2] + fy[1] * 0.09); visor.rotation.set(0, yaw, 0);
   }
   function pose(e, yaw, h, at, fx, fz) {
     mesh.skeleton.bones.forEach((b, i) => b.quaternion.copy(rest[i]));

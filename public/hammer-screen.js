@@ -4,11 +4,10 @@
 // It opens on "Live": a 3D athlete does what the student in the headset is doing right now (moved by the headset and
 // the controller), swings the hammer and lets go, and the ball leaves a line behind it: round and round while it is
 // swung, then out after the release. While it is swung the camera is above and behind the thrower, to one side; at the
-// release the picture stops, the camera rises to straight above, and the circle, its radius and the tangent are drawn
-// before the flight goes on, seen from above.
+// release the picture stops while the camera rises to straight above, and the flight goes on, seen from above.
 // Every throw is kept with its record (the head, the hand and the ball every frame, the ball four times a frame while swung, from the swinging until the
-// ball lands). The list on the left shows the throws by time; pick one and it plays twice: at real speed in the same
-// way, then at half speed from straight above. Seen from above, gravity only changes the height, so the line after
+// ball lands). The list on the left shows the throws by time; pick one and it is replayed from straight above, slower
+// if you like. Seen from above, gravity only changes the height, so the line after
 // the release simply goes on along the tangent of the circle: nothing is drawn for that, it is where the ball went.
 // "All throws today" puts every release and landing of the day on one field.
 import * as THREE from "/vendor/three/three.min.js";
@@ -23,27 +22,14 @@ const SPIN = "rgba(255,255,255,0.92)", FLY = "#ffd24a", FLY_SOFT = "rgba(255,210
 const CAM_H = 30;
 const HALF = (P.CAGE_R * CAM_H) / (CAM_H - P.CAGE_H) + 0.25;   // half the height of the view on the ground: the top of the net fills the screen's height
 const FOV = (2 * Math.atan(HALF / CAM_H) * 180) / Math.PI;
-// Seen from the side while the hammer is swung (from behind the thrower and above, as on television), then the camera
-// rises to straight above at the release, stops there with the circle, the radius and the tangent drawn, and the
-// flight goes on from above.
+const SPEEDS = [0.25, 0.5, 1];
+// Live, the hammer is seen from the side while it is swung (from behind the thrower and above, as on television);
+// at the release the picture stops while the camera rises to straight above, and the flight goes on from there.
+// Replays are seen from above only. Nothing is drawn to explain it (no arrows, no circle, no words): the ball's line
+// is all there is, for the students to work out what it shows.
 const SIDE = { at: [0, 1.1, 0], from: [7.1, 6.8, 4.1], fov: 40 };   // down the field (-z) is to the right here too
-const RISE = 1.2, HOLD = 2.2, BETWEEN = 1.5;   // seconds: the camera going up, the stop at the release, the pause between the two times of a replay
+const RISE = 1.2, HOLD = 0.6;   // seconds: the camera going up, then a moment still from above before the flight goes on
 const ease = (k) => k * k * (3 - 2 * k);
-const RADIUS = "#7fd3ff", TANGENT = "#ff7a5c";
-/** The circle nearest to a set of points on the ground (least squares, Kåsa's method), or null. */
-export function fitCircle(pts) {
-  if (pts.length < 8) return null;
-  let sx = 0, sz = 0, sxx = 0, szz = 0, sxz = 0, sxr = 0, szr = 0, sr = 0;
-  for (const [x, z] of pts) { const r = x * x + z * z; sx += x; sz += z; sxx += x * x; szz += z * z; sxz += x * z; sxr += x * r; szr += z * r; sr += r; }
-  const n = pts.length, A = [[sxx, sxz, sx], [sxz, szz, sz], [sx, sz, n]], b = [-sxr, -szr, -sr];
-  const det = (m) => m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
-  const D0 = det(A); if (Math.abs(D0) < 1e-9) return null;
-  const col = (k) => det(A.map((row, i) => row.map((v, j) => (j === k ? b[i] : v))));
-  const D = col(0) / D0, E = col(1) / D0, Fc = col(2) / D0, x = -D / 2, z = -E / 2, r2 = x * x + z * z - Fc;
-  if (!(r2 > 0)) return null;
-  const r = Math.sqrt(r2);
-  return r > 0.5 && r < 4 ? { x, z, r } : null;
-}
 const HEAD = [0, 1.65, 0];
 
 // ---------- a frame of a throw's record ----------
@@ -74,14 +60,13 @@ function makeAthlete() {
   const shirt = lam(0x2f6fd6), skin = lam(0xe2b48c), dark = lam(0x2a2f3a);
   const torso = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.56, 0.24), shirt);
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.11, 20, 14), skin);
-  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.09, 0.1), dark);   // the headset, showing where the head faces
   const legs = [0, 1].map(() => new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.065, 0.9, 10), dark));
   const unit = new THREE.CylinderGeometry(0.045, 0.04, 1, 10);
   const arms = [0, 1].map(() => new THREE.Mesh(unit, shirt));
   const hands = [0, 1].map(() => new THREE.Mesh(new THREE.SphereGeometry(0.05, 12, 8), skin));
   const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.42, 32), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25, depthWrite: false }));
   shadow.rotation.x = -Math.PI / 2;
-  g.add(torso, head, visor, ...legs, ...arms, ...hands, shadow);
+  g.add(torso, head, ...legs, ...arms, ...hands, shadow);
   const up = new THREE.Vector3(0, 1, 0), a = new THREE.Vector3(), b = new THREE.Vector3(), d = new THREE.Vector3();
   function limb(m, p, q) {
     a.fromArray(p); b.fromArray(q); d.subVectors(b, a); const L = Math.max(0.02, d.length());
@@ -99,7 +84,6 @@ function makeAthlete() {
     const side = [-fz, fx];
     torso.position.set(body[0], ty, body[1]); torso.rotation.set(0, Math.atan2(fx, fz), 0);
     head.position.set(e[0], e[1], e[2]);
-    visor.position.set(e[0] + fy[0] * 0.09, e[1], e[2] + fy[1] * 0.09); visor.rotation.set(0, yaw, 0);
     legs.forEach((m, i) => { const s = i ? 1 : -1; m.position.set(body[0] + side[0] * 0.11 * s, 0.45, body[1] + side[1] * 0.11 * s); });
     arms.forEach((m, i) => {
       const s = i ? 1 : -1, sh = [body[0] + side[0] * 0.2 * s, ty + 0.22, body[1] + side[1] * 0.2 * s];
@@ -122,7 +106,8 @@ export function startScreen(root) {
       <button type="button" class="hs-home" hidden>Back to the circle</button>
       <div class="hs-bar" hidden>
         <button type="button" class="hs-play">Pause</button>
-        <span class="hs-speeds"><button type="button" data-pass="1">1× · from the side, then above</button><button type="button" data-pass="2">0.5× · from above</button></span>
+        <button type="button" class="hs-rel">Before the release</button>
+        <span class="hs-speeds">${SPEEDS.map((s) => `<button type="button" data-speed="${s}">${s}×</button>`).join("")}</span>
         <input type="range" class="hs-time" min="0" max="1000" value="0" aria-label="Time in the throw">
         <span class="hs-clock">0.0 s</span>
       </div>
@@ -235,9 +220,33 @@ export function startScreen(root) {
     }
   }
 
-  // ---------- replay: played twice by itself, first at real speed with the camera rising at the release, then at
-  // half speed from above (from a little before the release) ----------
-  let replay = null;
+  // ---------- replay ----------
+  let replay = null, speed = 0.5;
+  function startReplay(at) {
+    const track = tracks.get(at);
+    if (!track || !track.length) { replay = null; return; }
+    replay = { at, track, t0: track[0][0], t: track[0][0], end: track[track.length - 1][0], playing: true, rel: releaseIndex(track) };
+    playBtn.textContent = "Pause"; goHome(); jump = true;
+  }
+  function setPlaying(on) { if (replay) { replay.playing = on; playBtn.textContent = on ? "Pause" : "Play"; } }
+  function toggle() {
+    if (!replay) return;
+    if (!replay.playing && replay.t >= replay.end) { replay.t = replay.t0; goHome(); }
+    setPlaying(!replay.playing);
+  }
+  playBtn.addEventListener("click", toggle);
+  root.querySelector(".hs-rel").addEventListener("click", () => {
+    if (!replay) return;
+    const r = replay.track[Math.min(replay.rel, replay.track.length - 1)];
+    replay.t = Math.max(replay.t0, r[0] - 2); goHome(); setPlaying(true);
+  });
+  const showSpeed = () => root.querySelectorAll("[data-speed]").forEach((b) => b.classList.toggle("on", Number(b.dataset.speed) === speed));
+  root.querySelectorAll("[data-speed]").forEach((b) => b.addEventListener("click", () => { speed = Number(b.dataset.speed); showSpeed(); }));
+  showSpeed();
+  slider.addEventListener("input", () => {
+    if (!replay) return;
+    replay.t = replay.t0 + (replay.end - replay.t0) * (slider.value / 1000); setPlaying(false);
+  });
   /** The release in a record: when the ball was last on the wire, and its velocity as it left (from the throw if given). */
   function releaseOf(track, v) {
     const r = releaseIndex(track), last = track[Math.max(0, r - 1)];
@@ -247,31 +256,8 @@ export function startScreen(root) {
     }
     return { has: r < track.length, t: last[0], p: v3(last, F.b), v };
   }
-  function startReplay(at, pass = 1) {
-    const track = tracks.get(at), th = throws.find((x) => x.at === at);
-    if (!track || !track.length) { replay = null; return; }
-    const rel = releaseOf(track, th && th.v), t0 = track[0][0];
-    replay = { at, track, t0, end: track[track.length - 1][0], rel, pass, playing: true, wait: 0,
-      speed: pass === 1 ? 1 : 0.5, t: pass === 1 ? t0 : Math.max(t0, rel.t - 3), phase: pass === 1 && rel.has ? "side" : "above", k: 0 };
-    playBtn.textContent = "Pause"; goHome(); jump = true; showPass();
-  }
-  const showPass = () => root.querySelectorAll("[data-pass]").forEach((b) => b.classList.toggle("on", !!replay && Number(b.dataset.pass) === replay.pass));
-  root.querySelectorAll("[data-pass]").forEach((b) => b.addEventListener("click", () => { if (replay) startReplay(replay.at, Number(b.dataset.pass)); }));
-  function setPlaying(on) { if (replay) { replay.playing = on; playBtn.textContent = on ? "Pause" : "Play"; } }
-  function toggle() {
-    if (!replay) return;
-    if (!replay.playing && replay.t >= replay.end && replay.pass === 2) { startReplay(replay.at, 1); return; }
-    setPlaying(!replay.playing);
-  }
-  playBtn.addEventListener("click", toggle);
-  slider.addEventListener("input", () => {
-    if (!replay) return;
-    replay.t = replay.t0 + (replay.end - replay.t0) * (slider.value / 1000); replay.wait = 0;
-    if (replay.pass === 1 && replay.rel.has) { replay.phase = replay.t < replay.rel.t ? "side" : "above"; replay.k = 0; }
-    setPlaying(false);
-  });
-  /** One step of a camera story (a replay's or the live view's): the swing seen from the side until time reaches the
-   *  release, then the stop with the camera rising, the stop from above, then on from above. Returns the time to show. */
+  /** One step of the live view's camera: the swing seen from the side until time reaches the release, then the stop
+   *  while the camera rises, a moment still from above, then on from above. Returns the time to show. */
   function story(o, dt, t, rel) {
     if (o.phase === "side" && rel && rel.has && t >= rel.t) { o.phase = "rise"; o.k = 0; }
     if (o.phase === "rise") { o.k += dt; if (o.k >= RISE) { o.phase = "hold"; o.k = 0; } }
@@ -293,8 +279,7 @@ export function startScreen(root) {
 
   // ---------- live: the throw happening now, kept on screen until the next pick-up ----------
   // The live view follows the headset while the hammer is swung. At the release it stops there while the camera
-  // rises and the circle, radius and tangent are drawn, then plays the flight from the release at real speed, a few
-  // seconds behind, until it has caught up.
+  // rises, then plays the flight from the release at real speed, a little behind, until it has caught up.
   let live = [], liveT0 = 0, pose = null, lastState = "rest", liveRel = null;
   let liveStory = { phase: "side", k: 0, t: 0 };
   function onPose(m) {
@@ -394,61 +379,6 @@ export function startScreen(root) {
     if (endText) { const z = track[track.length - 1]; dot(z[F.b], z[F.b + 2], 7, FLY); label(z[F.b], z[F.b + 2], endText); if (above) pointTo(z[F.b], z[F.b + 2], endText); }
     else if (fly.length && above) { const z = fly[fly.length - 1]; pointTo(z[0], z[1], ""); }
   }
-  /** At the release, seen from above: an arrow along the way the ball went off, and the circle that touches its path
-   *  there, with the size of its last turn (fitted to where it was in the last 0.6 s on the wire), its centre, the
-   *  radius to the point where it was let go and the right angle between radius and tangent. The hammer's real path
-   *  is a tilted, wandering loop, so a circle fitted to the whole turn is off by up to about 20 degrees at the
-   *  release; this one is the circle the ball was moving on at that moment. a: how strongly they are drawn (0 to 1). */
-  function releaseMarks(track, rel, a) {
-    if (!rel || !rel.has || a <= 0.01) return;
-    const pts = [];
-    for (const q of track) {
-      if (q[0] > rel.t || q[F.st]) break;
-      if (q[0] < rel.t - 0.6) continue;
-      for (let i = 12; i + 2 < q.length; i += 3) pts.push([q[i], q[i + 2]]);
-      pts.push([q[F.b], q[F.b + 2]]);
-    }
-    let c = fitCircle(pts);
-    const p = [rel.p[0], rel.p[2]];
-    let d = rel.v ? [rel.v[0], rel.v[2]] : null, sq = null;
-    const L = d ? Math.hypot(d[0], d[1]) : 0;
-    if (c && L > 0.5) {
-      // the circle through the release point that the flight leaves along the tangent, on the side of the turn
-      let n = [-d[1] / L, d[0] / L];
-      if (n[0] * (c.x - p[0]) + n[1] * (c.z - p[1]) < 0) n = [-n[0], -n[1]];
-      c = { x: p[0] + n[0] * c.r, z: p[1] + n[1] * c.r, r: c.r };
-      sq = n;
-    }
-    g.save(); g.globalAlpha = a; g.lineCap = "round";
-    if (c) {
-      const ring = []; for (let i = 0; i <= 72; i++) { const th = (i / 72) * 2 * Math.PI; ring.push(px(c.x + c.r * Math.cos(th), c.z + c.r * Math.sin(th))); }
-      g.beginPath(); ring.forEach(([u, v], i) => (i ? g.lineTo(u, v) : g.moveTo(u, v)));
-      g.setLineDash([10, 8]); g.strokeStyle = "rgba(255,255,255,0.9)"; g.lineWidth = 3; g.stroke(); g.setLineDash([]);
-      const [cu, cw] = px(c.x, c.z), [pu, pw] = px(p[0], p[1]);
-      g.beginPath(); g.moveTo(cu, cw); g.lineTo(pu, pw); g.strokeStyle = RADIUS; g.lineWidth = 4; g.stroke();
-      g.beginPath(); g.arc(cu, cw, 6, 0, 2 * Math.PI); g.fillStyle = RADIUS; g.fill();
-      mark((cu + pu) / 2, (cw + pw) / 2, "radius", RADIUS);
-      if (sq) {
-        // the right angle at the release point, 0.35 m a side
-        const t = [d[0] / L, d[1] / L], k = 0.35, q = (a, b) => px(p[0] + sq[0] * a + t[0] * b, p[1] + sq[1] * a + t[1] * b);
-        const [a1, b1] = q(k, 0), [a2, b2] = q(k, k), [a3, b3] = q(0, k);
-        g.beginPath(); g.moveTo(a1, b1); g.lineTo(a2, b2); g.lineTo(a3, b3); g.strokeStyle = "rgba(255,255,255,0.95)"; g.lineWidth = 2.5; g.stroke();
-      }
-    }
-    if (L > 0.5) {
-      d = [d[0] / L, d[1] / L];
-      const [u0, v0] = px(p[0], p[1]), [u1, v1] = px(p[0] + d[0] * 3.5, p[1] + d[1] * 3.5), ang = Math.atan2(v1 - v0, u1 - u0);
-      g.beginPath(); g.moveTo(u0, v0); g.lineTo(u1, v1); g.strokeStyle = TANGENT; g.lineWidth = 5; g.stroke();
-      g.save(); g.translate(u1, v1); g.rotate(ang); g.beginPath(); g.moveTo(14, 0); g.lineTo(-12, -12); g.lineTo(-12, 12); g.closePath(); g.fillStyle = TANGENT; g.fill(); g.restore();
-      mark(u1, v1, "tangent", TANGENT);
-    }
-    g.beginPath(); { const [u, v] = px(p[0], p[1]); g.arc(u, v, 8, 0, 2 * Math.PI); } g.fillStyle = FLY; g.fill(); g.lineWidth = 2; g.strokeStyle = "#1a2030"; g.stroke();
-    g.restore();
-  }
-  function mark(u, v, text, color) {
-    g.font = "700 26px Arial, Helvetica, sans-serif"; g.textAlign = "left"; g.textBaseline = "middle";
-    g.lineWidth = 6; g.strokeStyle = "rgba(20,24,36,0.85)"; g.strokeText(text, u + 12, v - 16); g.fillStyle = color; g.fillText(text, u + 12, v - 16);
-  }
   /** When a point is off the screen, an arrow at the edge shows which way to drag to see it. */
   function pointTo(x, z, text) {
     const [a, b] = px(x, z), m = 40, bottom = H - (bar.hidden ? m : 100);
@@ -519,32 +449,20 @@ export function startScreen(root) {
     const dt = Math.min(clock.getDelta(), 0.1);
     let draw2D = () => {};
     if (mode === "replay") {
+      lift = 1;
       const th = throws.find((x) => x.at === sel);
       if (replay) {
-        const r = replay, step = r.playing ? dt : 0;
-        if (r.wait > 0) { r.wait -= step; if (r.wait <= 0) startReplay(r.at, 2); }
-        const o = replay;   // a new object once the second time has started
-        let t = o.t;
-        if (o.pass === 1) { t = story(o, step, o.t, o.rel); if (o.phase === "rise" || o.phase === "hold") o.t = t; }
-        else lift = 1;
-        if (o.playing && o.wait <= 0 && o.phase !== "rise" && o.phase !== "hold") {
-          o.t += step * o.speed;
-          if (o.t >= o.end) { o.t = o.end; if (o.pass === 1) o.wait = BETWEEN; else setPlaying(false); }
-          t = o.t;
-        }
-        const f = frameAt(o.track, t), done = t >= o.end;
-        pose3D(o.track, f);
-        slider.value = Math.round(((t - o.t0) / (o.end - o.t0 || 1)) * 1000);
-        clockEl.textContent = `${(t - o.t0).toFixed(1)} s`;
-        const marks = o.pass === 1 ? (o.phase === "side" ? 0 : o.phase === "rise" ? Math.max(0, (o.k / RISE - 0.6) / 0.4) : 1) : t >= o.rel.t ? 1 : 0;
+        if (replay.playing) { replay.t += dt * speed; if (replay.t >= replay.end) { replay.t = replay.end; setPlaying(false); } }
+        const f = frameAt(replay.track, replay.t), done = replay.t >= replay.end, t = replay.t;
+        pose3D(replay.track, f);
+        slider.value = Math.round(((t - replay.t0) / (replay.end - replay.t0 || 1)) * 1000);
+        clockEl.textContent = `${(t - replay.t0).toFixed(1)} s`;
         draw2D = () => {
-          trail(o.track, t, done && th ? result(th) : "");
-          releaseMarks(o.track, o.rel, marks);
-          const how = o.wait > 0 ? "Next: half speed, from above" : o.pass === 1 ? (o.phase === "hold" || o.phase === "rise" ? "Let go: the ball goes off along the tangent" : "Real speed, from the side, then from above") : "Half speed, from above";
-          corner(th ? when(th.at) : "", `${how}${th && th.speed ? ` · ${Number(th.speed).toFixed(1)} m/s at the release` : ""}`);
+          trail(replay.track, t, done && th ? result(th) : "");
+          corner(th ? when(th.at) : "", `${speed === 1 ? "Real speed" : `${speed}× speed`}${th && th.speed ? ` · ${Number(th.speed).toFixed(1)} m/s at the release` : ""}`);
         };
       } else {
-        lift = 1; athlete.group.visible = hammer.group.visible = false; aim();
+        athlete.group.visible = hammer.group.visible = false; aim();
         draw2D = () => corner(th ? when(th.at) : "", th && !th.frames ? "This throw was made before throws were recorded, so it can't be replayed" : "Loading");
       }
     } else if (mode === "live") {
@@ -567,12 +485,10 @@ export function startScreen(root) {
         aim();
       } else { athlete.group.visible = hammer.group.visible = false; aim(); }
       const last = throws[throws.length - 1], end = live.length && !playing;
-      const marks = !rel ? 0 : o.phase === "rise" ? Math.max(0, (o.k / RISE - 0.6) / 0.4) : o.phase === "side" ? 0 : 1;
       draw2D = () => {
         if (live.length) trail(live, playing ? o.t : lastT, end && last && Date.now() - last.at < 60000 ? result(last) : "");
-        if (rel) releaseMarks(live, rel, marks);
         corner("Live", !headset ? "Waiting for the headset: open vr.phylab.uk/hammer/ in it"
-          : o.phase === "rise" || o.phase === "hold" ? "Let go: the ball goes off along the tangent" : "From the side while the hammer goes round, from above once it is let go");
+          : "What the student is doing now");
       };
     } else {
       lift = 1;
