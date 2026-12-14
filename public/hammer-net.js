@@ -1,23 +1,43 @@
 // vr.phylab.uk — Hammer throw: the live link between the headset and the big screen (/api/hammer).
 // One fixed room for the whole site (only one student throws at a time): the headset page joins as "headset", the big
-// screen page as "screen", with nothing to type. A newer headset takes over from an older one.
-// The connection comes back by itself after it drops.
+// screen page as "screen", with nothing to type. The connection comes back by itself after it drops.
+// Only one headset page sends at a time: the one opened (or brought back to the front, or put into VR) last. Those
+// moments "claim" the link and take it over; when the connection just comes back by itself it is not a claim, and the
+// room turns it away if another page has the link, so an old tab left open in the headset's browser, waking up and
+// reconnecting, can't take the link from the page in use. A page that has been taken over waits quietly until it is
+// used again. (No clocks are compared, so a computer with its clock wrong can't win either.)
 export function connect(role, { onMessage = () => {}, onStatus = () => {} } = {}) {
-  const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/hammer?role=${role}`;
-  let ws = null, wait = 500, stopped = false;
+  const id = Math.random().toString(36).slice(2, 10);
+  let claiming = true, ws = null, wait = 500, stopped = false, timer = 0;
+  const url = () => `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/hammer?role=${role}&id=${id}&claim=${claiming ? 1 : 0}`;
   function open() {
+    clearTimeout(timer);
     onStatus("connecting");
-    ws = new WebSocket(url);
-    ws.onopen = () => { wait = 500; onStatus("online"); };
+    ws = new WebSocket(url());
+    ws.onopen = () => { wait = 500; claiming = false; onStatus("online"); };
     ws.onmessage = (e) => { let m; try { m = JSON.parse(e.data); } catch (err) { return; } onMessage(m); };
+    const me = ws;
     ws.onclose = (e) => {
+      if (me !== ws) return;                       // an old connection, already replaced by claim()
       onStatus(e.code === 4000 ? "replaced" : "offline");
-      if (stopped || e.code === 4000) return;      // another headset took over: that one sends now
-      setTimeout(open, wait); wait = Math.min(wait * 2, 5000);
+      if (stopped || e.code === 4000) return;      // a newer headset page sends now
+      timer = setTimeout(open, wait); wait = Math.min(wait * 2, 5000);
     };
   }
   open();
+  /** This page is the one in use now (opened, brought to the front, put into VR): take the link over. */
+  function claim() {
+    if (stopped) return;
+    claiming = true; wait = 500;
+    const old = ws; ws = null;
+    if (old) { old.onclose = null; try { old.close(1000); } catch (err) { /* gone */ } }
+    open();
+  }
+  if (role === "headset" && typeof document !== "undefined" && document.addEventListener) {
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") claim(); });
+  }
   return {
+    claim,
     send(m) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); },
     get online() { return !!ws && ws.readyState === 1; },
     close() { stopped = true; if (ws) ws.close(); },

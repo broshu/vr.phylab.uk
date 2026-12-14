@@ -193,25 +193,33 @@ export class Lobby extends DurableObject {
 
 // ---------- Hammer throw ----------
 // One room for the whole site: only one student throws at a time, so nobody types a room code. The page in the headset
-// joins as "headset" (a newer headset takes over from an older one), the big-screen pages as "screen". The room passes
+// joins as "headset", the big-screen pages as "screen". Only one headset page sends: the one that last claimed the link
+// (a page claims it when it is opened, brought back to the front or put into VR, and takes it over). A page whose
+// connection only came back by itself (a tab left open in the headset's browser waking up) gets the link back only if
+// it was its own or nobody has it, instead of taking it from the page in use. The room passes
 // what the headset sends on to the screens live, and keeps every throw: a short summary ("throws", the newest
 // HAMMER_KEEP) and its record frame by frame ("track:<time>"), which a screen asks for to replay that throw.
 const HAMMER_KEEP = 500, HAMMER_RELAY = new Set(["pose", "release"]);
 export class HammerRoom extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
-    this.headset = null; this.screens = new Set(); this.throws = null;
+    this.headset = null; this.headsetId = ""; this.screens = new Set(); this.throws = null;
   }
   async load() { if (!this.throws) this.throws = (await this.ctx.storage.get("throws")) || []; return this.throws; }
 
   async fetch(request) {
-    const role = new URL(request.url).searchParams.get("role") === "headset" ? "headset" : "screen";
+    const q = new URL(request.url).searchParams, role = q.get("role") === "headset" ? "headset" : "screen";
+    const id = q.get("id") || "", claim = q.get("claim") !== "0";
     const [client, ws] = Object.values(new WebSocketPair());
     ws.accept();
     await this.load();
     if (role === "headset") {
-      if (this.headset) try { this.headset.close(4000, "another headset took over"); } catch (err) { /* gone */ }
-      this.headset = ws;
+      if (this.headset && !claim && id !== this.headsetId) {
+        ws.close(4000, "a newer headset page is in use");
+        return new Response(null, { status: 101, webSocket: client });
+      }
+      if (this.headset) try { this.headset.close(4000, "a newer headset page took over"); } catch (err) { /* gone */ }
+      this.headset = ws; this.headsetId = id;
       this.toScreens({ t: "headset", on: true });
     } else {
       this.screens.add(ws);

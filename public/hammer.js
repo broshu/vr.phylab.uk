@@ -126,7 +126,7 @@ export function startHammer(root, { rec } = {}) {
 
   // ---------- the link to the big screen ----------
   const link = connect("headset", {
-    onStatus: (x) => { netEl.textContent = x === "online" ? "Big screen: linked" : x === "replaced" ? "Big screen: another headset took over" : "Big screen: connecting"; },
+    onStatus: (x) => { netEl.textContent = x === "online" ? "Big screen: linked" : x === "replaced" ? "Big screen: another headset page is linked (enter VR here to take over)" : "Big screen: connecting"; },
   });
   let poseDue = 0, poseMid = [], trackMid = [];   // poseDue: the next pose when nothing is happening; the ball between frames, not sent yet
   const head = new THREE.Vector3();
@@ -225,7 +225,7 @@ export function startHammer(root, { rec } = {}) {
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true; controls.maxPolarAngle = Math.PI / 2 - 0.02; controls.maxDistance = 120;
   function resetView() { field.position.set(0, 0, 0); field.rotation.set(0, 0, 0); camera.position.set(1.2, 1.7, 3.2); controls.target.set(0, 0.9, -2); controls.update(); }
-  renderer.xr.addEventListener("sessionstart", () => { controls.enabled = false; camera.position.set(0, 0, 0); camera.quaternion.identity(); placeNext = true;
+  renderer.xr.addEventListener("sessionstart", () => { link.claim(); controls.enabled = false; camera.position.set(0, 0, 0); camera.quaternion.identity(); placeNext = true;
     // ask for 90 frames a second where the headset offers it (Quest: 72 by default)
     const session = renderer.xr.getSession();
     const rates = session && session.supportedFrameRates ? Array.from(session.supportedFrameRates) : [];
