@@ -10,11 +10,14 @@
 // if you like. Seen from above, gravity only changes the height, so the line after
 // the release simply goes on along the tangent of the circle: nothing is drawn for that, it is where the ball went.
 // "All throws today" puts every release and landing of the day on one field.
+// Two qualities, both on the home page: Screen (/hammer/screen/) with the small pictures and the 3D athlete, and Lite
+// (/hammer/screen/?lite) for the slowest networks, with no pictures and no 3D model: every surface in a plain colour,
+// the lines of the field, the net's strands and a plain stand-in athlete. In both, a picture that is slow or fails
+// leaves its surface in its plain colour (never black).
 import * as THREE from "/vendor/three/three.min.js";
 import * as P from "/hammer-physics.js";
-import { buildStadium, makeHammer, useSmallTextures } from "/hammer-scene.js";
+import { buildStadium, makeHammer, useSmallTextures, usePlainColours } from "/hammer-scene.js";
 import { connect } from "/hammer-net.js";
-import { MODEL_URL, makeModelAthlete } from "/hammer-athlete.js";
 
 const SPIN = "rgba(255,255,255,0.92)", FLY = "#ffd24a", FLY_SOFT = "rgba(255,210,74,0.55)", BAD = "#ff8c82", INK = "#ffffff";
 // The camera hangs straight above the circle, where the athlete stands, high enough that the view is nearly a plan
@@ -96,6 +99,7 @@ function makeAthlete() {
 }
 
 export function startScreen(root) {
+  const lite = new URLSearchParams(location.search).has("lite");
   root.innerHTML = `
     <aside class="hs-side">
       <div class="hs-head"><b>Throws</b><span class="hs-net">Connecting</span></div>
@@ -123,17 +127,17 @@ export function startScreen(root) {
   scene.background = new THREE.Color(0x1c2130);
   scene.add(new THREE.HemisphereLight(0xeaf3ff, 0x6b6a5c, 1.7));
   const sun = new THREE.DirectionalLight(0xfff4e0, 1.6); sun.position.set(-20, 80, 30); scene.add(sun);
-  useSmallTextures();
+  if (lite) usePlainColours(); else useSmallTextures();
   const stadium = buildStadium({ top: true });
   scene.add(stadium.group);
   let athlete = makeAthlete();
   const hammer = makeHammer();
   scene.add(athlete.group, hammer.group);
-  // the 3D athlete takes the plain stand-in's place once its model has loaded (the stand-in stays if it can't load)
-  import("/vendor/three/addons.min.js")
-    .then(({ GLTFLoader }) => new GLTFLoader().loadAsync(MODEL_URL))
-    .then((gltf) => {
-      const a = makeModelAthlete(gltf.scene);
+  // the 3D athlete takes the plain stand-in's place once its model has loaded (the stand-in stays if it can't load);
+  // Lite never loads it
+  if (!lite) Promise.all([import("/vendor/three/addons.min.js"), import("/hammer-athlete.js")])
+    .then(([{ GLTFLoader }, { MODEL_URL, makeModelAthlete }]) => new GLTFLoader().loadAsync(MODEL_URL).then((gltf) => makeModelAthlete(gltf.scene)))
+    .then((a) => {
       a.group.visible = athlete.group.visible;
       scene.remove(athlete.group); scene.add(a.group); athlete = a;
     })

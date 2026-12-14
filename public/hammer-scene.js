@@ -11,6 +11,9 @@ let TEX = "/hammer/textures/";
 /** Use the smaller copies of the pictures (hammer/textures/screen/: about 450 KB in all instead of 3.5 MB), for the
  *  big screen, which is often on a slow school network. Call before building anything. */
 export function useSmallTextures() { TEX = "/hammer/textures/screen/"; }
+let PLAIN = false;
+/** No pictures at all: every surface in its plain colour (the big screen's Lite mode, for the slowest networks). */
+export function usePlainColours() { PLAIN = true; }
 // a standard 400 m track: two straights of 84.39 m, bends of radius 36.5 m (to the inside edge), 8 lanes of 1.22 m
 export const TRACK = { straight: 84.39, r: 36.5, lanes: 8, lane: 1.22 };
 export const TRACK_Z = -38;              // the centre of the track, from the centre of the circle
@@ -19,17 +22,37 @@ const SKY = "sky.jpg";                   // a sky picture that wraps left to rig
 
 const loader = new THREE.TextureLoader();
 const cache = new Map();
-/** A texture from /hammer/textures/, repeating every `tile` metres (for planar ground UVs in metres). */
-function tex(name, { tile = 1, repeat = true, srgb = true, aniso = 8 } = {}) {
-  const key = `${name}|${tile}`;
+/** A texture from /hammer/textures/, repeating every `tile` metres (for planar ground UVs in metres), or `rep` times
+ *  across the surface. Gives { t, ready }: ready settles when the picture has arrived, or fails if it can't. */
+function tex(name, { tile = 1, repeat = true, rep = null, srgb = true, aniso = 8 } = {}) {
+  const key = `${name}|${tile}|${rep}`;
   if (cache.has(key)) return cache.get(key);
-  const t = loader.load(TEX + name);
+  let t;
+  const ready = new Promise((ok, no) => { t = loader.load(TEX + name, ok, undefined, no); });
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
-  if (repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(1 / tile, 1 / tile); }
+  if (repeat || rep) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(...(rep || [1 / tile, 1 / tile])); }
   t.anisotropy = aniso;
-  cache.set(key, t);
-  return t;
+  ready.catch((e) => console.warn(`hammer: ${name} didn't load, so its surface stays a plain colour`, e));
+  const out = { t, ready };
+  cache.set(key, out);
+  return out;
 }
+/**
+ * Put a picture on a material. Until the picture has arrived (and for good if it can't, or in plain mode) the
+ * material shows its own colour, which is set to the picture's average colour, so a slow or failed picture never
+ * leaves a surface black. When the picture arrives the material takes it and its real tint (`tint`), and `then` runs.
+ */
+function paint(mat, name, opts = {}, { tint = 0xffffff, then = null } = {}) {
+  if (PLAIN) return mat;
+  const { t, ready } = tex(name, opts);
+  ready.then(() => { mat.map = t; mat.color.set(tint); if (then) then(mat); mat.needsUpdate = true; }, () => {});
+  return mat;
+}
+// the average colour of each picture (times its tint), shown while it loads, if it can't load, and in plain mode
+const FLAT = {
+  grass: 0x456028, track: 0x9a4e3f, concrete: 0x6d6c68, concreteTop: 0xb8b5ae, concreteHead: 0x989691,
+  innerTop: 0x6e6c68, inner: 0x595855, stands: 0x727678, crowd: 0x685754, ball: 0x3a3e44, grip: 0x1e1e1e, wire: 0x666765,
+};
 
 /** The outline of the track at distance r from its centre line (a rectangle with two half circles), as a Shape in (x, z'). */
 function stadiumPath(r, shape = new THREE.Shape()) {
@@ -115,25 +138,25 @@ export function buildStadium({ top = false } = {}) {
   // sky: a big dome with a painted gradient (or a picture, when there is one), and a grey ground far out
   if (!top) {
     const skyGeo = new THREE.SphereGeometry(900, 48, 24, 0, Math.PI * 2, 0, Math.PI / 2 + 0.05);
-    let skyMat;
-    if (SKY) {
-      const t = tex(SKY, { repeat: false }); t.wrapS = THREE.RepeatWrapping; t.repeat.set(2, 1);   // top of the picture at the top of the dome, its bottom at the rim
-      skyMat = new THREE.MeshBasicMaterial({ map: t, side: THREE.BackSide, fog: false, depthWrite: false });
-    } else {
-      const col = [], p = skyGeo.attributes.position, c = new THREE.Color();
-      const zen = new THREE.Color(0x3f78c2), hor = new THREE.Color(0xd5e6f5);
-      for (let i = 0; i < p.count; i++) { const e = Math.max(0, p.getY(i) / 900); c.copy(hor).lerp(zen, Math.pow(e, 0.55)); col.push(c.r, c.g, c.b); }
-      skyGeo.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
-      skyMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, depthWrite: false });
+    // the painted gradient first; the picture (when there is one) takes its place once it has arrived
+    const col = [], p = skyGeo.attributes.position, c = new THREE.Color();
+    const zen = new THREE.Color(0x3f78c2), hor = new THREE.Color(0xd5e6f5);
+    for (let i = 0; i < p.count; i++) { const e = Math.max(0, p.getY(i) / 900); c.copy(hor).lerp(zen, Math.pow(e, 0.55)); col.push(c.r, c.g, c.b); }
+    skyGeo.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+    const sky = new THREE.Mesh(skyGeo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, depthWrite: false }));
+    sky.position.z = TRACK_Z; sky.renderOrder = -10; group.add(sky);
+    if (SKY && !PLAIN) {
+      const { t, ready } = tex(SKY, { repeat: false, rep: [2, 1] });   // top of the picture at the top of the dome, its bottom at the rim
+      t.wrapT = THREE.ClampToEdgeWrapping;
+      ready.then(() => { sky.material = new THREE.MeshBasicMaterial({ map: t, side: THREE.BackSide, fog: false, depthWrite: false }); }, () => {});
     }
-    const sky = new THREE.Mesh(skyGeo, skyMat); sky.position.z = TRACK_Z; sky.renderOrder = -10; group.add(sky);
   }
   const far = new THREE.Mesh(new THREE.CircleGeometry(800, 64), lam({ color: 0x8d9096 }));
   far.rotation.x = -Math.PI / 2; far.position.set(0, -0.05, TRACK_Z); group.add(far);
 
   // the infield: grass, with mowing stripes across the field (darker every other 8 m)
   // (the big screen's top view, close up, gets the sharper grass and concrete pictures made for looking straight down)
-  const grass = flatShape(stadiumPath(TRACK.r), lam({ map: top ? tex("grass_top.jpg", { tile: 4 }) : tex("grass.jpg", { tile: 5 }) }), 0);
+  const grass = flatShape(stadiumPath(TRACK.r), top ? paint(lam({ color: FLAT.grass }), "grass_top.jpg", { tile: 4 }) : paint(lam({ color: FLAT.grass }), "grass.jpg", { tile: 5 }), 0);
   group.add(grass);
   const stripes = new THREE.Group(), stripeMat = decal({ color: 0x000000, transparent: true, opacity: 0.07, depthWrite: false });
   for (let z = -TRACK.straight / 2 - 8; z < TRACK.straight / 2 + 8; z += 16) {
@@ -144,23 +167,21 @@ export function buildStadium({ top = false } = {}) {
 
   // the track, its lane lines, and the concrete round it
   const outer = TRACK.r + TRACK.lanes * TRACK.lane;
-  group.add(flatShape(ringShape(TRACK.r, outer), decal({ map: tex("track.jpg", { tile: 3 }) }), 0.006));
+  group.add(flatShape(ringShape(TRACK.r, outer), paint(decal({ color: FLAT.track }), "track.jpg", { tile: 3 }), 0.006));
   const lineMat = decal({ color: 0xf4f4f0, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
   for (let i = 0; i <= TRACK.lanes; i++) {
     const r = TRACK.r + i * TRACK.lane;
     group.add(flatShape(ringShape(r - 0.025, r + 0.025), lineMat, 0.01, 128));
   }
-  group.add(flatShape(ringShape(outer, ROWS_START), decal({ map: tex("concrete.jpg", { tile: 4 }), color: 0xb8b8b8 }), 0.006));
+  group.add(flatShape(ringShape(outer, ROWS_START), paint(decal({ color: FLAT.concrete }), "concrete.jpg", { tile: 4 }, { tint: 0xb8b8b8 }), 0.006));
 
   // the stands all the way round: a 2 m wall at the front, then rows of seats rising to 20 m; people on the main stand
   const wall = band(ROWS_START, 0, ROWS_START, 2.2, lam({ color: 0x6e737c, side: THREE.DoubleSide }), { tileU: 4, tileV: 4 });
   group.add(wall);
-  const seatsTex = tex("stands.jpg", { repeat: false, aniso: 4 }); seatsTex.wrapS = seatsTex.wrapT = THREE.RepeatWrapping;
-  const crowdTex = tex("crowd.jpg", { repeat: false, aniso: 4 }); crowdTex.wrapS = crowdTex.wrapT = THREE.RepeatWrapping;
   const rows = [ROWS_START, 2.2, ROWS_START + 30, 20];
   const main = [0.02, 0.12];             // the +x straight: people sitting there
-  group.add(band(...rows, lam({ map: seatsTex, side: THREE.DoubleSide }), { t0: main[1], t1: 1 + main[0], n: 300, tileU: 16, tileV: 9 }));
-  group.add(band(...rows, lam({ map: crowdTex, side: THREE.DoubleSide }), { t0: main[0], t1: main[1], n: 60, tileU: 14, tileV: 7.9 }));
+  group.add(band(...rows, paint(lam({ color: FLAT.stands, side: THREE.DoubleSide }), "stands.jpg", { tile: 1, aniso: 4 }), { t0: main[1], t1: 1 + main[0], n: 300, tileU: 16, tileV: 9 }));
+  group.add(band(...rows, paint(lam({ color: FLAT.crowd, side: THREE.DoubleSide }), "crowd.jpg", { tile: 1, aniso: 4 }), { t0: main[0], t1: main[1], n: 60, tileU: 14, tileV: 7.9 }));
   group.add(band(ROWS_START + 30, 20, ROWS_START + 30, 23, lam({ color: 0x5d626b, side: THREE.DoubleSide }), { tileU: 4, tileV: 4 }));
   if (!top) {
     // roofs over the two straights
@@ -180,9 +201,9 @@ export function buildStadium({ top = false } = {}) {
   }
 
   // the throwing area: a concrete pad inside the net, the circle's rim, and the short white lines either side of it
-  const pad = new THREE.Mesh(new THREE.CircleGeometry(CAGE_R + 0.3, 64), decal({ map: top ? tex("concrete_top.jpg", { tile: 2 }) : tex("concrete.jpg", { tile: 2.5 }) }));
+  const pad = new THREE.Mesh(new THREE.CircleGeometry(CAGE_R + 0.3, 64), top ? paint(decal({ color: FLAT.concreteTop }), "concrete_top.jpg", { tile: 2 }) : paint(decal({ color: FLAT.concreteHead }), "concrete.jpg", { tile: 2.5 }));
   pad.rotation.x = -Math.PI / 2; pad.position.y = 0.012; group.add(pad);
-  const inner = new THREE.Mesh(new THREE.CircleGeometry(CIRCLE_R, 64), decal({ map: top ? tex("concrete_top.jpg", { tile: 1.5 }) : tex("concrete.jpg", { tile: 1.5 }), color: 0x9c9c9c, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
+  const inner = new THREE.Mesh(new THREE.CircleGeometry(CIRCLE_R, 64), paint(decal({ color: top ? FLAT.innerTop : FLAT.inner, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }), top ? "concrete_top.jpg" : "concrete.jpg", { tile: 1.5 }, { tint: 0x9c9c9c }));
   inner.rotation.x = -Math.PI / 2; inner.position.y = 0.016; group.add(inner);
   const rim = new THREE.Mesh(new THREE.RingGeometry(CIRCLE_R, CIRCLE_R + 0.035, 96), decal({ color: 0xf4f4f0, polygonOffsetFactor: -6, polygonOffsetUnits: -6 }));
   rim.rotation.x = -Math.PI / 2; rim.position.y = 0.02; group.add(rim);
@@ -213,12 +234,13 @@ export function buildStadium({ top = false } = {}) {
   }
 
   // the net round the circle: 7 m high, open at the front (±45°), on steel posts
-  const netTex = tex("net.png", { repeat: false, aniso: 8 }); netTex.wrapS = netTex.wrapT = THREE.RepeatWrapping;
   const span = 2 * Math.PI - 2 * CAGE_OPEN;
-  netTex.repeat.set((CAGE_R * span) / 0.45, CAGE_H / 0.45);
   const netGeo = new THREE.CylinderGeometry(CAGE_R, CAGE_R, CAGE_H, 64, 1, true, Math.PI + CAGE_OPEN, span);
   // CylinderGeometry's angle θ runs from +z towards +x; θ = π + 45° … is the back and the sides, away from −z
-  const net = new THREE.Mesh(netGeo, new THREE.MeshLambertMaterial({ map: netTex, transparent: true, alphaTest: 0.35, side: THREE.DoubleSide }));
+  // without its picture the net is a faint grey veil; with it, the mesh of strands
+  const netMat = paint(new THREE.MeshLambertMaterial({ color: 0xd8dce2, transparent: true, opacity: 0.18, depthWrite: false, side: THREE.DoubleSide }),
+    "net.png", { rep: [(CAGE_R * span) / 0.45, CAGE_H / 0.45] }, { then: (m) => { m.opacity = 1; m.alphaTest = 0.35; m.depthWrite = true; } });
+  const net = new THREE.Mesh(netGeo, netMat);
   net.position.y = CAGE_H / 2; group.add(net);
   const postMat = lam({ color: 0xb4b9c0 });
   for (let i = 0; i <= 8; i++) {
@@ -244,9 +266,9 @@ export function buildStadium({ top = false } = {}) {
 export function makeHammer() {
   const group = new THREE.Group();
   const ball = new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 32, 20),
-    new THREE.MeshStandardMaterial({ map: tex("ball.jpg", { repeat: false }), metalness: 0.55, roughness: 0.38, color: 0xb8bcc4 }));
+    paint(new THREE.MeshStandardMaterial({ color: FLAT.ball, metalness: 0.55, roughness: 0.38 }), "ball.jpg", { repeat: false }, { tint: 0xb8bcc4 }));
   const handle = new THREE.Group();
-  const gripMat = new THREE.MeshStandardMaterial({ map: tex("grip.jpg", { repeat: false }), roughness: 0.8, color: 0x8a8f98 });
+  const gripMat = paint(new THREE.MeshStandardMaterial({ color: FLAT.grip, roughness: 0.8 }), "grip.jpg", { repeat: false }, { tint: 0x8a8f98 });
   // a triangular handle: two sides of steel, the bar you hold wrapped in grip tape
   const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.11, 12), gripMat); bar.rotation.z = Math.PI / 2;
   handle.add(bar);
@@ -256,7 +278,7 @@ export function makeHammer() {
     side.position.set(s * 0.028, -0.045, 0); side.rotation.z = s * 0.55; handle.add(side);
   }
   const wire = new THREE.Mesh(new THREE.CylinderGeometry(0.0025, 0.0025, 1, 6, 1),
-    new THREE.MeshStandardMaterial({ map: tex("wire.jpg", { repeat: false }), color: 0xc8ccd2, metalness: 0.6, roughness: 0.4 }));
+    paint(new THREE.MeshStandardMaterial({ color: FLAT.wire, metalness: 0.6, roughness: 0.4 }), "wire.jpg", { repeat: false }, { tint: 0xc8ccd2 }));
   const shadow = new THREE.Mesh(new THREE.CircleGeometry(BALL_R * 1.2, 24),
     new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35, depthWrite: false }));
   shadow.rotation.x = -Math.PI / 2;

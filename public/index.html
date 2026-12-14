@@ -26,7 +26,7 @@
   const text = (p) => `<span class="box-title">${p.title}</span><span class="box-blurb">${p.blurb}</span>`;
   document.getElementById("projects").innerHTML = PROJECTS.map((p) => p.screen
     // a project with a big-screen page: the headset and the classroom screen both open this page, and each picks its own link
-    ? `<div class="box box-two"><a class="box-main" href="/${p.slug}/">${media(p)}<span class="box-body">${text(p)}</span></a><span class="box-links"><a class="box-go box-link" href="/${p.slug}/">VR ›</a><a class="box-go box-link" href="/${p.slug}/screen/" data-novr>Screen ›</a></span></div>`
+    ? `<div class="box box-two"><a class="box-main" href="/${p.slug}/">${media(p)}<span class="box-body">${text(p)}</span></a><span class="box-links"><a class="box-go box-link" href="/${p.slug}/">VR ›</a><a class="box-go box-link box-push" href="/${p.slug}/screen/" data-novr>Screen ›</a><a class="box-go box-link" href="/${p.slug}/screen/?lite" data-novr title="The big screen in low quality, for a slow network">Lite ›</a></span></div>`
     : `<a class="box" href="/${p.slug}/">${media(p)}<span class="box-body">${text(p)}<span class="box-go">${p.developing ? "Preview" : "Open"} ›</span></span></a>`).join("");
 </script>
 </body>

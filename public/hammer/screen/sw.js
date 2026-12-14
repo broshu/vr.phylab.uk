@@ -5,19 +5,13 @@
 // - the pictures, the 3D athlete and three.js (which change only with a new name) come straight from the store;
 // - the page and its own code are fetched fresh when the network answers within 4 s (so changes show up), and
 //   otherwise come from the store too, while the fresh copy is still saved for next time.
+// Only what the page itself asks for is stored, as it is used (nothing is fetched ahead), so the first visit
+// downloads nothing twice and Lite (?lite) never downloads the pictures or the 3D athlete.
 // The live link (/api/) never goes through here.
 const STORE = "hammer-screen-v1";
-const KEEP = [
-  "/hammer/screen/", "/hammer-screen.js", "/hammer-scene.js", "/hammer-physics.js", "/hammer-net.js", "/hammer-athlete.js",
-  "/vendor/three/three.min.js", "/vendor/three/addons.min.js", "/hammer/models/athlete.glb",
-  ...["grass_top.jpg", "concrete_top.jpg", "concrete.jpg", "track.jpg", "stands.jpg", "crowd.jpg", "net.png", "ball.jpg", "grip.jpg", "wire.jpg"].map((f) => `/hammer/textures/screen/${f}`),
-];
 const FIXED = /^\/(vendor\/|hammer\/textures\/|hammer\/models\/)/;   // files that never change under the same name
 
-self.addEventListener("install", (e) => {
-  self.skipWaiting();
-  e.waitUntil(caches.open(STORE).then((c) => Promise.allSettled(KEEP.map((u) => c.add(u)))));
-});
+self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => {
   e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith("hammer-screen-") && k !== STORE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });

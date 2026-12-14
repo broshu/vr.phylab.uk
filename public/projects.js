@@ -1,6 +1,6 @@
 // vr.phylab.uk — the list of projects. To add one: add an entry here and make a folder with that slug
 // (public/<slug>/index.html). Its address is then vr.phylab.uk/<slug>/ and it appears on the home page.
-// screen: true — the project also has a big-screen page at /<slug>/screen/; its box then shows two links, VR (left) and Screen (right).
+// screen: true — the project also has a big-screen page at /<slug>/screen/; its box then shows VR (left) and, on the right, Screen and Lite (the big screen in full or low quality).
 export const PROJECTS = [
   { slug: "hammer",  title: "Hammer throw", blurb: "Pick up a hammer in a stadium, swing it round and let go. The big screen shows from above which way it flies.", developing: true, screen: true },
   { slug: "explore", title: "Explore", blurb: "Place charges and charged objects in 3D and walk around their electric field lines." },

@@ -42,7 +42,8 @@ body.home { min-height: 100vh; }
 /* a box with two links (VR on the left, Screen on the right) */
 .box-main { display: flex; flex-direction: column; flex: 1; text-decoration: none; color: inherit; }
 .box-two .box-body { padding-bottom: 12px; }
-.box-links { display: flex; justify-content: space-between; gap: 16px; padding: 0 26px 22px; }
+.box-links { display: flex; flex-wrap: wrap; gap: 10px; padding: 0 26px 22px; }
+.box-push { margin-left: auto; }        /* VR on the left; Screen and Lite (the big screen's two qualities) on the right */
 .box-link { text-decoration: none; padding: 10px 22px; border: 2px solid var(--accent-soft); border-radius: 12px; }
 .box-link:hover, .box-link:focus-visible { border-color: var(--accent); background: var(--accent-soft); outline: none; }
 .box-two:hover, .box-two:focus-within { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
