@@ -12,7 +12,7 @@
 // "All throws today" puts every release and landing of the day on one field.
 import * as THREE from "/vendor/three/three.min.js";
 import * as P from "/hammer-physics.js";
-import { buildStadium, makeHammer } from "/hammer-scene.js";
+import { buildStadium, makeHammer, useSmallTextures } from "/hammer-scene.js";
 import { connect } from "/hammer-net.js";
 import { MODEL_URL, makeModelAthlete } from "/hammer-athlete.js";
 
@@ -123,6 +123,7 @@ export function startScreen(root) {
   scene.background = new THREE.Color(0x1c2130);
   scene.add(new THREE.HemisphereLight(0xeaf3ff, 0x6b6a5c, 1.7));
   const sun = new THREE.DirectionalLight(0xfff4e0, 1.6); sun.position.set(-20, 80, 30); scene.add(sun);
+  useSmallTextures();
   const stadium = buildStadium({ top: true });
   scene.add(stadium.group);
   let athlete = makeAthlete();
@@ -295,16 +296,22 @@ export function startScreen(root) {
   const link = connect("screen", {
     onStatus: (s) => { if (s !== "online") headset = false; status(s); },
     onMessage: (m) => {
-      if (m.t === "hello") { headset = !!m.headset; throws = m.throws || []; status("online"); drawList(); }
+      if (m.t === "hello") {
+        // (again after a reconnect: the list and the headset's state come fresh, and a replay still waiting asks again)
+        headset = !!m.headset; throws = m.throws || []; status("online"); drawList();
+        if (mode === "replay" && sel && !tracks.has(sel)) link.send({ t: "get", at: sel });
+      }
+      else if (m.t === "pong") { if (headset !== !!m.headset) { headset = !!m.headset; if (!headset) pose = null; status("online"); drawList(); } }
       else if (m.t === "headset") { headset = !!m.on; if (!headset) pose = null; status("online"); drawList(); }
-      else if (m.t === "pose") onPose(m);
+      else if (m.t === "pose") { if (!headset) { headset = true; status("online"); drawList(); } onPose(m); }
       else if (m.t === "release" && Array.isArray(m.v)) liveRel = m.v;
       else if (m.t === "throw") { throws = throws.filter((x) => x.at !== m.at).concat(m).slice(-500); drawList(); }
       else if (m.t === "track") { tracks.set(m.at, m.track || []); if (mode === "replay" && sel === m.at) startReplay(m.at); }
     },
   });
   function status(s) {
-    netEl.textContent = s !== "online" ? "No connection" : headset ? "Headset linked" : "No headset";
+    // a small label at the top of the list: whether this screen is connected, and whether a headset is sending
+    netEl.textContent = s === "connecting" ? "Connecting…" : s !== "online" ? "No connection, retrying" : headset ? "Headset linked" : "No headset";
     netEl.classList.toggle("on", s === "online" && headset);
   }
 

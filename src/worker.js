@@ -219,11 +219,11 @@ export class HammerRoom extends DurableObject {
         return new Response(null, { status: 101, webSocket: client });
       }
       if (this.headset) try { this.headset.close(4000, "a newer headset page took over"); } catch (err) { /* gone */ }
-      this.headset = ws; this.headsetId = id;
+      this.headset = ws; this.headsetId = id; this.headsetSeen = Date.now();
       this.toScreens({ t: "headset", on: true });
     } else {
       this.screens.add(ws);
-      this.sendTo(ws, { t: "hello", headset: !!this.headset, throws: this.throws });
+      this.sendTo(ws, { t: "hello", headset: this.headsetLive(), throws: this.throws });
     }
     ws.addEventListener("message", (e) => {
       if (typeof e.data !== "string" || e.data.length > 400000) return;
@@ -239,11 +239,19 @@ export class HammerRoom extends DurableObject {
     return new Response(null, { status: 101, webSocket: client });
   }
 
+  /** A headset is connected and has been heard from in the last 15 s (a headset gone to sleep may not close). */
+  headsetLive() { return !!this.headset && Date.now() - (this.headsetSeen || 0) < 15000; }
   sendTo(ws, m) { try { ws.send(typeof m === "string" ? m : JSON.stringify(m)); } catch (err) { /* closing */ } }
   toScreens(m) { const s = typeof m === "string" ? m : JSON.stringify(m); for (const ws of this.screens) this.sendTo(ws, s); }
 
   async onMessage(ws, role, m, raw) {
+    if (m.t === "ping") {                           // the link checks it is still alive (see hammer-net.js)
+      if (role === "headset" && ws === this.headset) this.headsetSeen = Date.now();
+      this.sendTo(ws, { t: "pong", headset: this.headsetLive() });
+      return;
+    }
     if (role === "headset") {
+      if (ws === this.headset) this.headsetSeen = Date.now();
       if (ws !== this.headset) return;
       if (HAMMER_RELAY.has(m.t)) { this.toScreens(raw); return; }
       if (m.t !== "throw") return;

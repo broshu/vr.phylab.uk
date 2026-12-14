@@ -41,6 +41,8 @@
   import { startScreen } from "/hammer-screen.js";
   try { startScreen(document.getElementById("screen")); }
   catch (err) { document.getElementById("screen").innerHTML = `<p style="color:#fff;padding:24px">The big screen could not load (${err.message}). Reload the page to try again.</p>`; }
+  // keep the page's files on this computer, so it opens quickly next time on a slow network (see sw.js)
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/hammer/screen/sw.js", { scope: "/hammer/screen/" }).catch(() => {});
 </script>
 </body>
 </html>

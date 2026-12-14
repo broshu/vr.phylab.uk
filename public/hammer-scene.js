@@ -7,7 +7,10 @@
 import * as THREE from "/vendor/three/three.min.js";
 import { CIRCLE_R, SECTOR_HALF, CAGE_R, CAGE_H, CAGE_OPEN, BALL_R } from "/hammer-physics.js";
 
-const TEX = "/hammer/textures/";
+let TEX = "/hammer/textures/";
+/** Use the smaller copies of the pictures (hammer/textures/screen/: about 450 KB in all instead of 3.5 MB), for the
+ *  big screen, which is often on a slow school network. Call before building anything. */
+export function useSmallTextures() { TEX = "/hammer/textures/screen/"; }
 // a standard 400 m track: two straights of 84.39 m, bends of radius 36.5 m (to the inside edge), 8 lanes of 1.22 m
 export const TRACK = { straight: 84.39, r: 36.5, lanes: 8, lane: 1.22 };
 export const TRACK_Z = -38;              // the centre of the track, from the centre of the circle
