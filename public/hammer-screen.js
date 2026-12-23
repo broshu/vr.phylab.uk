@@ -10,13 +10,10 @@
 // if you like. Seen from above, gravity only changes the height, so the line after
 // the release simply goes on along the tangent of the circle: nothing is drawn for that, it is where the ball went.
 // "All throws today" puts every release and landing of the day on one field.
-// Two qualities, both on the home page: Screen (/hammer/screen/) with the small pictures and the 3D athlete, and Lite
-// (/hammer/screen/?lite) for the slowest networks, with no pictures and no 3D model: every surface in a plain colour,
-// the lines of the field, the net's strands and a plain stand-in athlete. In both, a picture that is slow or fails
-// leaves its surface in its plain colour (never black).
 import * as THREE from "/vendor/three/three.min.js";
 import * as P from "/hammer-physics.js";
-import { buildStadium, makeHammer, useSmallTextures, usePlainColours } from "/hammer-scene.js";
+import { buildStadium, makeHammer, setLight } from "/hammer-scene.js";
+import { F, v3, frameAt, releaseIndex, readRecord, ballPath, releaseOf, followThrough } from "/hammer-record.js";
 import { connect } from "/hammer-net.js";
 
 const SPIN = "rgba(255,255,255,0.92)", FLY = "#ffd24a", FLY_SOFT = "rgba(255,210,74,0.55)", BAD = "#ff8c82", INK = "#ffffff";
@@ -30,80 +27,17 @@ const SPEEDS = [0.25, 0.5, 1];
 // at the release the picture stops while the camera rises to straight above, and the flight goes on from there.
 // Replays are seen from above only. Nothing is drawn to explain it (no arrows, no circle, no words): the ball's line
 // is all there is, for the students to work out what it shows.
-const SIDE = { at: [0, 1.1, 0], from: [7.1, 6.8, 4.1], fov: 40 };   // down the field (-z) is to the right here too
+const SIDE = { at: [0, 1.1, 0], from: [6.4, 6.6, 5.25], fov: 40 };   // down the field (-z) is to the right here too
 const RISE = 1.2, HOLD = 0.6;   // seconds: the camera going up, then a moment still from above before the flight goes on
 const ease = (k) => k * k * (3 - 2 * k);
 const HEAD = [0, 1.65, 0];
 
-// ---------- a frame of a throw's record ----------
-// [t, 0 swinging / 1 in the air, hand x y z, ball x y z, head x y z, the way the head faces (0: down the field),
-//  then, while swinging, the ball's points since the frame before (x y z each), for a round line]
-const F = { t: 0, st: 1, h: 2, b: 5, e: 8, y: 11 };
-const v3 = (f, i) => [f[i], f[i + 1], f[i + 2]];
-export function frameAt(track, t) {
-  if (!track.length) return null;
-  if (t <= track[0][0]) return track[0].slice(0, 12);
-  const n = track.length;
-  if (t >= track[n - 1][0]) return track[n - 1].slice(0, 12);
-  let lo = 0, hi = n - 1;
-  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (track[m][0] <= t) lo = m; else hi = m; }
-  const a = track[lo], b = track[hi], k = (t - a[0]) / (b[0] - a[0] || 1);
-  if (a[F.st] !== b[F.st]) return (k < 0.5 ? a : b).slice(0, 12);      // never blend across the release
-  const out = a.slice(0, 12).map((x, i) => x + (b[i] - x) * k);
-  let dy = b[F.y] - a[F.y]; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); out[F.y] = a[F.y] + dy * k;
-  out[F.st] = a[F.st];
-  return out;
-}
-const releaseIndex = (track) => { const i = track.findIndex((f) => f[F.st] === 1); return i < 0 ? track.length : i; };
-
-// ---------- the stand-in athlete ----------
-function makeAthlete() {
-  const g = new THREE.Group();
-  const lam = (c) => new THREE.MeshLambertMaterial({ color: c });
-  const shirt = lam(0x2f6fd6), skin = lam(0xe2b48c), dark = lam(0x2a2f3a);
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.56, 0.24), shirt);
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.11, 20, 14), skin);
-  const legs = [0, 1].map(() => new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.065, 0.9, 10), dark));
-  const unit = new THREE.CylinderGeometry(0.045, 0.04, 1, 10);
-  const arms = [0, 1].map(() => new THREE.Mesh(unit, shirt));
-  const hands = [0, 1].map(() => new THREE.Mesh(new THREE.SphereGeometry(0.05, 12, 8), skin));
-  const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.42, 32), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25, depthWrite: false }));
-  shadow.rotation.x = -Math.PI / 2;
-  g.add(torso, head, ...legs, ...arms, ...hands, shadow);
-  const up = new THREE.Vector3(0, 1, 0), a = new THREE.Vector3(), b = new THREE.Vector3(), d = new THREE.Vector3();
-  function limb(m, p, q) {
-    a.fromArray(p); b.fromArray(q); d.subVectors(b, a); const L = Math.max(0.02, d.length());
-    m.position.copy(a).addScaledVector(d, 0.5); m.quaternion.setFromUnitVectors(up, d.divideScalar(L)); m.scale.set(1, L, 1);
-  }
-  /** e: head position, yaw: the way the head faces, h: the hand, or null when the hands are empty (both hands hold the handle, as a thrower does). */
-  function update(e, yaw, h) {
-    const fy = [-Math.sin(yaw), -Math.cos(yaw)];                 // the head's forward, seen from above
-    const body = [e[0] - fy[0] * 0.08, e[2] - fy[1] * 0.08];      // the middle of the body, a little behind the face
-    const ty = Math.max(0.6, e[1] - 0.42);
-    if (!h) h = [body[0] + fy[0] * 0.18, ty - 0.3, body[1] + fy[1] * 0.18];   // empty hands hang in front
-    // the chest turns to face the hands (a thrower faces the hammer); if the hands are close in, to face where the head looks
-    let fx = h[0] - body[0], fz = h[2] - body[1]; const fl = Math.hypot(fx, fz);
-    if (fl > 0.12) { fx /= fl; fz /= fl; } else { fx = fy[0]; fz = fy[1]; }
-    const side = [-fz, fx];
-    torso.position.set(body[0], ty, body[1]); torso.rotation.set(0, Math.atan2(fx, fz), 0);
-    head.position.set(e[0], e[1], e[2]);
-    legs.forEach((m, i) => { const s = i ? 1 : -1; m.position.set(body[0] + side[0] * 0.11 * s, 0.45, body[1] + side[1] * 0.11 * s); });
-    arms.forEach((m, i) => {
-      const s = i ? 1 : -1, sh = [body[0] + side[0] * 0.2 * s, ty + 0.22, body[1] + side[1] * 0.2 * s];
-      const hand = [h[0] + side[0] * 0.03 * s, h[1], h[2] + side[1] * 0.03 * s];
-      limb(m, sh, hand); hands[i].position.fromArray(hand);
-    });
-    shadow.position.set(body[0], 0.02, body[1]);
-  }
-  return { group: g, update };
-}
-
 export function startScreen(root) {
-  const lite = new URLSearchParams(location.search).has("lite");
   root.innerHTML = `
     <aside class="hs-side">
       <div class="hs-head"><b>Throws</b><span class="hs-net">Connecting</span></div>
       <div class="hs-list"></div>
+      <a class="hs-pics" href="/hammer/pictures/">Pictures</a>
     </aside>
     <section class="hs-main">
       <canvas class="hs-gl"></canvas><canvas class="hs-2d"></canvas>
@@ -124,25 +58,18 @@ export function startScreen(root) {
   const renderer = new THREE.WebGLRenderer({ canvas: glCanvas, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x1c2130);
-  scene.add(new THREE.HemisphereLight(0xeaf3ff, 0x6b6a5c, 1.7));
-  const sun = new THREE.DirectionalLight(0xfff4e0, 1.6); sun.position.set(-20, 80, 30); scene.add(sun);
-  if (lite) usePlainColours(); else useSmallTextures();
-  const stadium = buildStadium({ top: true });
+  const stadium = buildStadium();
   scene.add(stadium.group);
-  let athlete = makeAthlete();
+  setLight(renderer, scene, scene);
   const hammer = makeHammer();
+  // the athlete: nobody until the model has loaded
+  let athlete = { group: new THREE.Group(), update() {} };
   scene.add(athlete.group, hammer.group);
-  // the 3D athlete takes the plain stand-in's place once its model has loaded (the stand-in stays if it can't load);
-  // Lite never loads it
-  if (!lite) Promise.all([import("/vendor/three/addons.min.js"), import("/hammer-athlete.js")])
+  Promise.all([import("/vendor/three/addons.min.js"), import("/hammer-athlete.js")])
     .then(([{ GLTFLoader }, { MODEL_URL, makeModelAthlete }]) => new GLTFLoader().loadAsync(MODEL_URL).then((gltf) => makeModelAthlete(gltf.scene)))
-    .then((a) => {
-      a.group.visible = athlete.group.visible;
-      scene.remove(athlete.group); scene.add(a.group); athlete = a;
-    })
-    .catch((e) => console.warn("hammer screen: the 3D athlete didn't load, so the plain one stays", e));
-  const cam = new THREE.PerspectiveCamera(FOV, 1, 1, 400);
+    .then((a) => { a.group.visible = athlete.group.visible; scene.remove(athlete.group); scene.add(a.group); athlete = a; })
+    .catch((e) => console.warn("hammer screen: the athlete didn't load", e));
+  const cam = new THREE.PerspectiveCamera(FOV, 1, 0.5, 2000);
   cam.up.set(-1, 0, 0);                     // the throw goes to the right across the screen (down the field, -z, is screen right)
   // One view at one scale: the net fills the screen's height. Drag (or scroll) to look along the field; the view
   // goes back to the circle by itself when a new hammer is picked up or another throw is chosen.
@@ -210,7 +137,7 @@ export function startScreen(root) {
       `<button type="button" class="hs-item ${mode === "all" ? "on" : ""}" data-mode="all"><b>All throws today</b><span>${today} throw${today === 1 ? "" : "s"}</span></button>`,
     ];
     for (const t of throws.slice().reverse())
-      items.push(`<button type="button" class="hs-item ${mode === "replay" && sel === t.at ? "on" : ""} ${t.frames ? "" : "old"}" data-at="${t.at}"><b>${when(t.at)}</b><span>${result(t)}${t.speed ? ` · ${Number(t.speed).toFixed(1)} m/s` : ""}</span></button>`);
+      items.push(`<button type="button" class="hs-item ${mode === "replay" && sel === t.at ? "on" : ""} ${t.frames ? "" : "old"}" data-at="${t.at}"><b>${when(t.at)}</b><span>${result(t)}${t.speed ? ` · ${Number(t.speed).toFixed(1)} m/s` : ""}${t.demo ? " · demo" : ""}</span></button>`);
     listEl.innerHTML = items.join("");
   }
   listEl.addEventListener("click", (e) => {
@@ -252,19 +179,10 @@ export function startScreen(root) {
     if (!replay) return;
     replay.t = replay.t0 + (replay.end - replay.t0) * (slider.value / 1000); setPlaying(false);
   });
-  /** The release in a record: when the ball was last on the wire, and its velocity as it left (from the throw if given). */
-  function releaseOf(track, v) {
-    const r = releaseIndex(track), last = track[Math.max(0, r - 1)];
-    if (!v && r < track.length && r > 0) {
-      const a = track[r - 1], b = track[r], dt = b[0] - a[0] || 1 / 60;
-      v = [(b[F.b] - a[F.b]) / dt, (b[F.b + 1] - a[F.b + 1]) / dt, (b[F.b + 2] - a[F.b + 2]) / dt];
-    }
-    return { has: r < track.length, t: last[0], p: v3(last, F.b), v };
-  }
   /** One step of the live view's camera: the swing seen from the side until time reaches the release, then the stop
    *  while the camera rises, a moment still from above, then on from above. Returns the time to show. */
   function story(o, dt, t, rel) {
-    if (o.phase === "side" && rel && rel.has && t >= rel.t) { o.phase = "rise"; o.k = 0; }
+    if (o.phase === "side" && rel && t >= rel.t) { o.phase = "rise"; o.k = 0; }
     if (o.phase === "rise") { o.k += dt; if (o.k >= RISE) { o.phase = "hold"; o.k = 0; } }
     else if (o.phase === "hold") { o.k += dt; if (o.k >= HOLD) { o.phase = "above"; o.k = 0; } }
     lift = o.phase === "side" ? 0 : o.phase === "rise" ? o.k / RISE : 1;
@@ -291,7 +209,7 @@ export function startScreen(root) {
     pose = m;
     const busy = m.s === "held" || m.s === "flying";
     if (m.s === "held" && lastState !== "held") { live = []; liveT0 = performance.now() / 1000; liveRel = null; liveStory = { phase: "side", k: 0, t: 0 }; if (mode === "live") goHome(); }
-    if (busy && m.h && m.b) live.push([performance.now() / 1000 - liveT0, m.s === "held" ? 0 : 1, ...m.h, ...m.b, ...(m.e || HEAD), m.y || 0, ...(Array.isArray(m.m) ? m.m : [])]);
+    if (busy && m.h && m.b) live.push([performance.now() / 1000 - liveT0, m.s === "held" ? 0 : 1, ...m.h, ...m.b, ...(m.e || HEAD), m.y || 0, m.q || 0, ...(Array.isArray(m.m) ? m.m : [])]);
     if (live.length > 4000) live.shift();
     lastState = m.s;
   }
@@ -309,8 +227,8 @@ export function startScreen(root) {
       else if (m.t === "headset") { headset = !!m.on; if (!headset) pose = null; status("online"); drawList(); }
       else if (m.t === "pose") { if (!headset) { headset = true; status("online"); drawList(); } onPose(m); }
       else if (m.t === "release" && Array.isArray(m.v)) liveRel = m.v;
-      else if (m.t === "throw") { throws = throws.filter((x) => x.at !== m.at).concat(m).slice(-500); drawList(); }
-      else if (m.t === "track") { tracks.set(m.at, m.track || []); if (mode === "replay" && sel === m.at) startReplay(m.at); }
+      else if (m.t === "throw") { if (m.inSector) stadium.cheer(Math.min(1, 0.35 + m.distance / 60)); throws = throws.filter((x) => x.at !== m.at).concat(m).slice(-500); drawList(); }
+      else if (m.t === "track") { const th = throws.find((x) => x.at === m.at); tracks.set(m.at, readRecord(m.track || [], th && th.fmt)); if (mode === "replay" && sel === m.at) startReplay(m.at); }
     },
   });
   function status(s) {
@@ -351,7 +269,8 @@ export function startScreen(root) {
   function pose3D(track, f) {
     const flying = f[F.st] === 1, e = v3(f, F.e), h = v3(f, F.h), b = v3(f, F.b);
     athlete.group.visible = hammer.group.visible = true;
-    athlete.update(e, f[F.y], flying ? null : h);
+    const ft = flying ? followThrough(track, releaseOf(track), f[0]) : null;
+    if (ft) athlete.update(e, f[F.y], ft.h, null, ft.k); else athlete.update(e, f[F.y], flying ? null : h, b);
     if (!flying) hammer.update(h, b);
     else {
       // in the air the handle trails behind the ball on its wire
@@ -364,18 +283,9 @@ export function startScreen(root) {
   }
   /** The ball's line up to time t: white while it is swung round, yellow after it is let go, a dot at the release. */
   function trail(track, t, endText) {
-    const spin = [], fly = [];
-    for (const q of track) {
-      if (q[0] > t) break;
-      const to = q[F.st] ? fly : spin;
-      for (let i = 12; i + 2 < q.length; i += 3) to.push([q[i], q[i + 2], q[i + 1]]);   // the ball between this frame and the one before
-      to.push([q[F.b], q[F.b + 2], q[F.b + 1]]);
-    }
-    const f = frameAt(track, t);
-    if (f) (f[F.st] ? fly : spin).push([f[F.b], f[F.b + 2], f[F.b + 1]]);
+    const path = ballPath(track, t), flat = (q) => [q[0], q[2], q[1]], spin = path.spin.map(flat), fly = path.fly.map(flat), f = frameAt(track, t);
     line(spin, SPIN, 3);
     if (fly.length) {
-      if (spin.length) fly.unshift(spin[spin.length - 1]);
       line(fly, FLY, 4);
       dot(fly[0][0], fly[0][1], 7, FLY, fly[0][2]);
     }
@@ -432,6 +342,7 @@ export function startScreen(root) {
   }
   /** The distance of each arc (every 10 m), written beside the sector lines, since the field's own signs don't show from above. */
   function arcLabels() {
+    if (lift < 1) return;                    // from the side the signs on the field can be read
     g.font = "700 22px Arial, Helvetica, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
     for (let d = 10; d <= 90; d += 10) for (const s of [1, -1]) {
       const r = d + P.CIRCLE_R, a = s * (P.SECTOR_HALF + 0.9 / r);
@@ -455,9 +366,10 @@ export function startScreen(root) {
     if (best) pointTo(best.land[0], best.land[1], `Longest ${Number(best.distance).toFixed(2)} m`);
   }
 
-  const clock = new THREE.Clock();
+  const clock = new THREE.Timer();
   renderer.setAnimationLoop(() => {
-    const dt = Math.min(clock.getDelta(), 0.1);
+    const dt = Math.min((clock.update(), clock.getDelta()), 0.1);
+    stadium.tick(dt);
     let draw2D = () => {};
     if (mode === "replay") {
       lift = 1;
@@ -481,7 +393,7 @@ export function startScreen(root) {
       const ri = live.length ? releaseIndex(live) : 0, o = liveStory;
       let rel = null;
       if (live.length && ri < live.length) {
-        rel = releaseOf(live, liveRel);
+        rel = releaseOf(live, liveRel) || { t: live[0][0] };
         story(o, dt, o.t, rel);
         if (o.phase === "rise" || o.phase === "hold") o.t = rel.t;
         else o.t = Math.min(lastT, Math.max(o.t, rel.t) + dt);   // the flight at real speed, a little behind, until it catches up
@@ -492,7 +404,7 @@ export function startScreen(root) {
       else if (pose && pose.e) {
         // hands empty, or a new hammer on the ground: the athlete stands as the headset does, the hammer lies where it is
         athlete.group.visible = hammer.group.visible = true;
-        athlete.update(pose.e, pose.y || 0, null); hammer.update(pose.h, pose.b);
+        athlete.update(pose.e, pose.y || 0, null, null); hammer.update(pose.h, pose.b);
         aim();
       } else { athlete.group.visible = hammer.group.visible = false; aim(); }
       const last = throws[throws.length - 1], end = live.length && !playing;

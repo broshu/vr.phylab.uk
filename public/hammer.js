@@ -11,7 +11,9 @@
 import * as THREE from "/vendor/three/three.min.js";
 import { sessionGranted } from "/xr-nav.js";
 import * as P from "/hammer-physics.js";
-import { buildStadium, makeHammer } from "/hammer-scene.js";
+import { buildStadium, makeHammer, makeFlag, setLight, shared } from "/hammer-scene.js";
+import { makeSound } from "/hammer-sound.js";
+import { makeThrower } from "/hammer-record.js";
 import { connect, pack } from "/hammer-net.js";
 const { OrbitControls } = THREE;
 
@@ -31,7 +33,7 @@ export function startHammer(root, { rec } = {}) {
     <div class="v3-note" hidden></div>
     <div class="v3-stage"><p class="v3-flash" hidden></p></div>
     <div class="v3-bar">
-      <p class="v3-hint">A preview: drag to look round, scroll to zoom. <b>Demo throw</b> swings and throws the hammer by itself, and shows on the big screen (vr.phylab.uk/hammer/screen/).</p>
+      <p class="v3-hint">A preview: drag to look round, scroll to zoom. <b>Demo throw</b> swings and throws the hammer by itself, and shows on the <a href="/hammer/screen/">big screen</a>. Pictures of any throw: <a href="/hammer/pictures/">Pictures</a>.</p>
       <div class="v3-tools"><span class="v3-net">Big screen: connecting</span><button type="button" class="btn ghost v3-demo">Demo throw</button><button type="button" class="btn ghost v3-view">Reset view</button></div>
     </div>`;
   const stageEl = root.querySelector(".v3-stage"), note = root.querySelector(".v3-note"), flashEl = root.querySelector(".v3-flash");
@@ -46,20 +48,27 @@ export function startHammer(root, { rec } = {}) {
   renderer.xr.setReferenceSpaceType("local-floor");
   stageEl.prepend(renderer.domElement);
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0xcfe0f0);
   const rig = new THREE.Group(); scene.add(rig);
   const camera = new THREE.PerspectiveCamera(60, 1.6, 0.03, 2000); rig.add(camera);
-  scene.add(new THREE.HemisphereLight(0xeaf3ff, 0x6b6a5c, 1.6));
-  const sun = new THREE.DirectionalLight(0xfff4e0, 2.2); sun.position.set(-40, 80, 30); scene.add(sun);
 
   // field: everything in the circle's frame. In VR it is placed so the circle is under your feet, sector ahead.
   const field = new THREE.Group(); scene.add(field);
-  const { group: stadium } = buildStadium();
-  field.add(stadium);
+  // a headset draws everything twice, 90 times a second: a little less in the crowd and the grass there
+  const inHeadset = /OculusBrowser|Quest|Pico|Wolvic/i.test(navigator.userAgent);
+  const stadium = buildStadium({ fine: !inHeadset });
+  field.add(stadium.group);
+  setLight(renderer, scene, field, { shadow: inHeadset ? 2048 : 4096, sky: 4096 });
+  renderer.xr.setFoveation(0.6);
+  const sound = makeSound();
   const hammer = makeHammer(); field.add(hammer.group);
   const glow = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.008, 8, 32), new THREE.MeshBasicMaterial({ color: 0xffd24a }));
   glow.rotation.x = Math.PI / 2; field.add(glow);
-  const trail = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6 }));
+  const TRAIL = 6000, trailPos = new THREE.BufferAttribute(new Float32Array(TRAIL * 3), 3), trailGeo = new THREE.BufferGeometry();
+  trailGeo.setAttribute("position", trailPos); trailGeo.setDrawRange(0, 0);
+  let trailN = 0;
+  const clearTrail = () => { trailN = 0; trailGeo.setDrawRange(0, 0); };
+  const addTrail = (p) => { if (trailN < TRAIL) { trailPos.setXYZ(trailN++, p[0], p[1], p[2]); trailPos.needsUpdate = true; trailGeo.setDrawRange(0, trailN); } };
+  const trail = new THREE.Line(trailGeo, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.75 }));
   trail.frustumCulled = false; field.add(trail);
   const marks = [];
 
@@ -69,10 +78,10 @@ export function startHammer(root, { rec } = {}) {
   // ---------- the hammer's state ----------
   // rest: lying on the ground; held: in a hand; flying; landed (a new hammer comes after NEW_HAMMER s)
   let st = "rest", s = P.restingHammer(), holder = null, handPrev = null, flightT = 0, newAt = 0, throwId = 0;
-  let path = [], trailPts = [], release = null, track = [], trackT0 = 0, trackAt = -1, yaw = 0;
+  let path = [], release = null, track = [], trackT0 = 0, trackAt = -1, yaw = 0, pitch = 0;
   const tmp = new THREE.Vector3();
   function putRest() {
-    st = "rest"; s = P.restingHammer(); holder = null; path = []; trailPts = []; trail.geometry.setFromPoints([]);
+    st = "rest"; s = P.restingHammer(); holder = null; path = []; clearTrail();
     hammer.update(s.handle, s.p);
   }
   putRest();
@@ -82,14 +91,14 @@ export function startHammer(root, { rec } = {}) {
     if (Math.hypot(hand[0] - s.handle[0], hand[2] - s.handle[2]) > PICK_R || hand[1] > PICK_Y) return false;
     st = "held"; holder = c; handPrev = hand.slice(); path = []; throwId++;
     track = []; trackT0 = performance.now() / 1000; trackAt = -1;
-    log("pick up");
+    sound.start(); log("pick up");
     return true;
   }
   function letGo() {
     if (st !== "held") return;
     st = "flying"; holder = null; flightT = 0; s.net = false;
     release = { p: s.p.slice(), v: s.v.slice() };
-    trailPts = [new THREE.Vector3().fromArray(s.p)];
+    clearTrail(); addTrail(s.p);
     const speed = Math.hypot(...s.v);
     link.send({ t: "release", id: throwId, p: pack(s.p), v: pack(s.v), path: lastPath() });
     log("release", { speed: +speed.toFixed(2) });
@@ -106,20 +115,17 @@ export function startHammer(root, { rec } = {}) {
     if (far) addMark(hit.p, m.inSector ? `${m.distance.toFixed(2)} m` : "Out");
     trackAt = -1; recordFrame(performance.now() / 1000);   // the landing, as the last frame of the record
     const out = { t: "throw", id: throwId, p: pack(release.p), v: pack(release.v), path: lastPath(), land: pack([hit.p[0], hit.p[2]]),
-      distance: +m.distance.toFixed(2), inSector: m.inSector, net: !!s.net, speed: +speed.toFixed(2), track };
+      distance: +m.distance.toFixed(2), inSector: m.inSector, net: !!s.net, speed: +speed.toFixed(2), fmt: 2, track };
+    if (demo) out.demo = true;                         // thrown by the page itself, not by a person
+    demo = null;
+    sound.thud(Math.hypot(hit.p[0], hit.p[2]));
+    const joy = m.inSector ? Math.min(1, 0.35 + m.distance / 60) : 0;
+    if (joy) { stadium.cheer(joy); sound.cheer(joy); } else if (far) sound.cheer(0.12);
     link.send(out);
     log("landed", { distance: out.distance, inSector: out.inSector, net: out.net, speed: out.speed });
   }
   function addMark(p, text) {
-    const g = new THREE.Group();
-    const b = new THREE.Mesh(hammer.ball.geometry, hammer.ball.material); b.position.set(p[0], P.BALL_R, p[2]); g.add(b);
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 2.4, 6), new THREE.MeshLambertMaterial({ color: 0xf2b53c }));
-    pole.position.set(p[0], 1.2, p[2]); g.add(pole);
-    const cv = document.createElement("canvas"); cv.width = 512; cv.height = 160;
-    const c = cv.getContext("2d"); c.fillStyle = "#f2b53c"; c.fillRect(0, 0, 512, 160);
-    c.fillStyle = "#1a2030"; c.font = "700 92px Arial, Helvetica, sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(text, 256, 84);
-    const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
-    const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: t })); label.scale.set(4, 1.25, 1); label.position.set(p[0], 3.0, p[2]); g.add(label);
+    const g = makeFlag(p, text);
     field.add(g); marks.push(g);
     while (marks.length > KEEP_MARKS) field.remove(marks.shift());
   }
@@ -135,14 +141,14 @@ export function startHammer(root, { rec } = {}) {
     if (!busy) { if (now < poseDue) return; poseDue = now + 0.5; }   // every frame while busy, twice a second otherwise
     else poseDue = 0;
     const hp = st === "held" ? hammerHand : s.handle;
-    const m = { t: "pose", s: st, h: pack(hp), b: pack(s.p), e: pack(headAt()), y: Math.round(yaw * 100) / 100 };
+    const m = { t: "pose", s: st, h: pack(hp), b: pack(s.p), e: pack(headAt()), y: r2(yaw), q: r2(pitch) };
     if (st === "held" && poseMid.length > 3) m.m = poseMid.slice(0, -3).map(r2);   // the ball between this frame and the last one sent
     poseMid = [];
     link.send(m);
   }
   // where the student's head is, in the circle's frame (in the preview: a student standing in the middle of the circle)
-  const headAt = () => (renderer.xr.isPresenting ? [head.x, head.y, head.z] : [0, 1.65, 0]);
-  // one frame of the throw's record: [time (s), 0 held / 1 in the air, hand x y z, ball x y z, head x y z, the way the head faces]
+  const headAt = () => (renderer.xr.isPresenting ? [head.x, head.y, head.z] : (demo ? demo.head : [0, 1.65, 0]));
+  // one frame of the throw's record (see hammer-record.js)
   const r2 = (x) => Math.round(x * 100) / 100;
   function recordFrame(now) {
     if (trackAt >= 0 && now - trackAt < 0.004) return;    // one frame of the record per rendered frame
@@ -151,25 +157,36 @@ export function startHammer(root, { rec } = {}) {
     // while swung, the ball's points between frames follow the frame (x y z each, before this frame's ball)
     const mid = st === "held" && trackMid.length > 3 ? trackMid.slice(0, -3).map(r2) : [];
     trackMid = [];
-    track.push([r2(now - trackT0), st === "held" ? 0 : 1, ...hp.map(r2), ...s.p.map(r2), ...e.map(r2), r2(yaw), ...mid]);
+    track.push([r2(now - trackT0), st === "held" ? 0 : 1, ...hp.map(r2), ...s.p.map(r2), ...e.map(r2), r2(yaw), r2(pitch), ...mid]);
     if (st === "held") while (track.length && track[track.length - 1][0] - track[0][0] > TRACK_HELD_S) track.shift();
   }
 
   // ---------- hands ----------
+  // the thrower's own hands, one on each controller (loaded once; until then the controllers show nothing)
+  const hands = {}, ctrls = [];
+  Promise.all([import("/vendor/three/addons.min.js"), import("/hammer-athlete.js")]).then(async ([{ GLTFLoader }, A]) => {
+    for (const side of ["left", "right"]) hands[side] = A.makeHand((await new GLTFLoader().loadAsync(A.MODEL_URL)).scene, side);
+    ctrls.forEach(wear);
+  }).catch((e) => console.warn("hammer: the hands didn't load", e));
+  function wear(c) {
+    const side = c.userData.source && c.userData.source.handedness;
+    for (const h of Object.values(hands)) if (h.group.parent === c.userData.grip && h.side !== side) c.userData.grip.remove(h.group);
+    if (hands[side]) c.userData.grip.add(hands[side].group);
+  }
+  /** The way the handle's bar lies: along the tube the fingers make (the grip's z axis), in the field's frame. */
+  const ax = new THREE.Vector3(), fq = new THREE.Quaternion();
+  function barAxis() { if (!holder || !holder.userData) return null; ax.set(0, 0, 1).transformDirection(holder.userData.grip.matrixWorld).applyQuaternion(field.getWorldQuaternion(fq).invert()); return [ax.x, ax.y, ax.z]; }
   [0, 1].forEach((i) => {
     const c = renderer.xr.getController(i), grip = renderer.xr.getControllerGrip(i);
-    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.025, 16, 12), new THREE.MeshStandardMaterial({ color: 0x2a3042, roughness: 0.6 }));
-    grip.add(knob);
-    c.userData = { grip, source: null };
-    c.addEventListener("connected", (e) => { c.userData.source = e.data; });
-    c.addEventListener("disconnected", () => { c.userData.source = null; if (holder === c) letGo(); });
+    c.userData = { grip, source: null, close: 0 };
+    c.addEventListener("connected", (e) => { c.userData.source = e.data; wear(c); });
+    c.addEventListener("disconnected", () => { c.userData.source = null; wear(c); if (holder === c) letGo(); });
     c.addEventListener("selectstart", () => {
       if (st === "rest" && grab(handOf(c), c)) return;
       if (st === "rest") flash("Reach down to the glowing handle");
     });
     c.addEventListener("selectend", () => { if (holder === c) letGo(); });
-    rig.add(c, grip);
-    return c;
+    rig.add(c, grip); ctrls.push(c);
   });
   /** A controller's grip position, in the field's frame. */
   function handOf(c) {
@@ -179,30 +196,19 @@ export function startHammer(root, { rec } = {}) {
     return [tmp.x, tmp.y, tmp.z];
   }
   // ---------- demo throw (preview, or to try the big screen without a headset) ----------
-  // a hand that goes round a small tilted circle (low behind, high in front), keeping a little ahead of the ball,
-  // as a person does; after a few seconds it lets go when the ball is heading down the field
   let demo = null;
   root.querySelector(".v3-demo").addEventListener("click", () => {
     if (st !== "rest" || renderer.xr.isPresenting) return;
-    demo = { t: 0, ph: 0, until: 3.5 + Math.random() * 2, tilt: 0.18 + Math.random() * 0.1, ccw: 1 };
-    hammerHand = [s.handle[0], s.handle[1] + 0.02, s.handle[2]];
+    demo = makeThrower({ until: 3.8 + Math.random() * 1.6, letGo: (Math.random() - 0.5) * 0.4, lift: 0.28 + Math.random() * 0.1, start: s.handle.slice() });
+    hammerHand = s.handle.slice();
     grab(hammerHand, "demo");
   });
-  function demoHand(dt) {
-    demo.t += dt;
-    const R = 0.3, ba = Math.atan2(s.p[2], s.p[0]);
-    let d = ba + demo.ccw * 1.2 - demo.ph;
-    while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
-    const max = 2 * Math.PI * 2.4 * dt; demo.ph += Math.max(-max, Math.min(max, d));
-    const lift = Math.min(1, demo.t / 0.6);
-    return [R * Math.cos(demo.ph) * lift + s.handle[0] * (1 - lift), 0.02 + (1.28 - demo.tilt * Math.sin(demo.ph)) * lift, R * Math.sin(demo.ph) * lift + s.handle[2] * (1 - lift)];
-  }
 
   // ---------- VR ----------
   const supported = navigator.xr ? navigator.xr.isSessionSupported("immersive-vr").catch(() => false) : Promise.resolve(false);
   const XR_OPTIONS = { optionalFeatures: ["local-floor", "hand-tracking"] };
   let placeNext = false;
-  async function use(session, how) { await renderer.xr.setSession(session); log("enter", { how }); }
+  async function use(session, how) { await renderer.xr.setSession(session); sound.start(); log("enter", { how }); }
   async function enter(how = "button") {
     if (renderer.xr.isPresenting) return;
     try { await use(await navigator.xr.requestSession("immersive-vr", XR_OPTIONS), how); }
@@ -224,7 +230,7 @@ export function startHammer(root, { rec } = {}) {
   });
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true; controls.maxPolarAngle = Math.PI / 2 - 0.02; controls.maxDistance = 120;
-  function resetView() { field.position.set(0, 0, 0); field.rotation.set(0, 0, 0); camera.position.set(1.2, 1.7, 3.2); controls.target.set(0, 0.9, -2); controls.update(); }
+  function resetView() { field.position.set(0, 0, 0); field.rotation.set(0, 0, 0); camera.position.set(1.5, 1.75, 3.0); controls.target.set(0, 1.35, -2); controls.update(); }
   renderer.xr.addEventListener("sessionstart", () => { link.claim(); controls.enabled = false; camera.position.set(0, 0, 0); camera.quaternion.identity(); placeNext = true;
     // ask for 90 frames a second where the headset offers it (Quest: 72 by default)
     const session = renderer.xr.getSession();
@@ -249,9 +255,17 @@ export function startHammer(root, { rec } = {}) {
 
   let hammerHand = s.handle.slice(), flyDir = [0, 0, -1];
   const norm2 = (d) => { const h = Math.hypot(d[0], d[2]) || 1; return [d[0] / h, 0, d[2] / h]; };
-  const clock = new THREE.Clock(), fwd = new THREE.Vector3();
+  // if the headset can't keep up with the frames asked for, part of the crowd goes home
+  let people = 1, beat = 0, beats = 0;
+  function keepUp(dt) {
+    beat += dt; beats++; if (beat < 2.5) return;
+    const session = renderer.xr.getSession(), want = (session && session.frameRate) || 72, got = beats / beat; beat = beats = 0;
+    if (got < want * 0.88 && people > 0.1) { people *= 0.6; stadium.setCrowd(people); renderer.xr.setFoveation(1); log("fewer people", { people: +people.toFixed(2), frames: Math.round(got) }); }
+  }
+  const clock = new THREE.Timer(), fwd = new THREE.Vector3();
   renderer.setAnimationLoop(() => {
-    const dt = Math.min(clock.getDelta(), 0.05), now = performance.now() / 1000, xr = renderer.xr.isPresenting;
+    const dt = Math.min((clock.update(), clock.getDelta()), 0.05), now = performance.now() / 1000, xr = renderer.xr.isPresenting;
+    if (dt < 1e-4) { renderer.render(scene, camera); return; }   // two frames at the same moment: nothing has moved
     if (xr) {
       const xc = renderer.xr.getCamera();
       if (placeNext && xc.matrixWorld.elements[13] > 0.3) {   // the head is known: the circle under your feet, sector ahead
@@ -262,12 +276,15 @@ export function startHammer(root, { rec } = {}) {
       }
       xc.getWorldPosition(head); field.worldToLocal(head);
       xc.getWorldDirection(fwd); yaw = Math.atan2(-fwd.x, -fwd.z) - field.rotation.y;   // 0: facing down the field
-      yaw = Math.atan2(Math.sin(yaw), Math.cos(yaw));
-    } else { controls.update(); camera.getWorldPosition(head); yaw = 0; }
+      yaw = Math.atan2(Math.sin(yaw), Math.cos(yaw)); pitch = Math.asin(Math.max(-1, Math.min(1, fwd.y)));
+    } else { controls.update(); camera.getWorldPosition(head); yaw = demo ? demo.yaw : 0; pitch = demo ? demo.pitch : 0; }
+    field.updateMatrixWorld(); shared.uField.value.copy(field.matrixWorld).invert();
+    stadium.tick(dt);
+    if (xr) keepUp(dt);
 
     // the hammer
     if (st === "held") {
-      const hand = demo ? demoHand(dt) : handOf(holder);
+      const hand = demo ? demo.hand(s, dt) : handOf(holder);
       const mid = [];
       const pull = P.stepSwing(s, handPrev, hand, dt, 12, mid);
       poseMid.push(...mid); trackMid.push(...mid);
@@ -277,15 +294,20 @@ export function startHammer(root, { rec } = {}) {
       const gp = holder && holder.userData && holder.userData.source && holder.userData.source.gamepad;
       const act = gp && gp.hapticActuators && gp.hapticActuators[0];
       if (act && act.pulse) act.pulse(Math.min(1, pull / 2500), 30);
-      if (demo && demo.t > demo.until && (Math.abs(P.azimuth(s.v[0], s.v[2])) < 0.12 || demo.t > demo.until + 3)) { demo = null; letGo(); }
+      if (demo && demo.done(s, dt)) { recordFrame(now); letGo(); }
     } else if (st === "flying") {
       flightT += dt;
       const hit = P.stepFlight(s, dt);
-      trailPts.push(new THREE.Vector3().fromArray(s.p)); trail.geometry.setFromPoints(trailPts);
+      addTrail(s.p);
+      if (hit && hit.kind === "net") { sound.net(); sound.cheer(0.15); }
       if (hit && hit.kind === "ground") landed(hit);
       if (flightT > 30) landed({ p: s.p });
     } else if (st === "landed" && now > newAt) putRest();
-    if (st === "held") hammer.update(hammerHand, s.p);
+    { const sp = st === "held" || st === "flying" ? Math.hypot(...s.v) : 0, dx = s.p[0] - head.x, dz = s.p[2] - head.z, far = Math.hypot(dx, dz);
+      sound.ball(sp, far, far > 0.1 ? (dx * Math.cos(yaw) - dz * Math.sin(yaw)) / far : 0); }
+    // the hands close round the handle
+    for (const c of ctrls) { const h = c.userData.source && hands[c.userData.source.handedness]; if (h) { const gp = c.userData.source.gamepad, on = holder === c ? 1 : gp && gp.buttons[0] ? gp.buttons[0].value : 0; c.userData.close += (on - c.userData.close) * Math.min(1, dt * 18); h.close(c.userData.close); } }
+    if (st === "held") hammer.update(hammerHand, s.p, barAxis());
     else if (st === "flying" || st === "landed") {
       // in the air the handle trails behind the ball on its wire; on the ground it lies behind it
       const sp = Math.hypot(...s.v);

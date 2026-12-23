@@ -13,6 +13,7 @@
   .hs-net { font-size: 15px; color: #c3cad8; background: #232a3b; padding: 5px 10px; border-radius: 6px; }
   .hs-net.on { color: #9ff0b8; }
   .hs-list { flex: 1; overflow-y: auto; padding: 0 10px 16px; }
+  .hs-pics { margin: 0 10px 14px; padding: 12px 14px; border-radius: 8px; background: #ffd24a; color: #1a2030; font-weight: 700; font-size: 18px; text-align: center; text-decoration: none; }
   .hs-item { display: block; width: 100%; text-align: left; margin: 0 0 6px; padding: 10px 14px; border: 0; border-radius: 8px; background: #1f2534; color: inherit; cursor: pointer; font: inherit; }
   .hs-item b { display: block; font-size: 20px; }
   .hs-item span { display: block; margin-top: 3px; font-size: 16px; color: #c3cad8; }
@@ -41,8 +42,8 @@
   import { startScreen } from "/hammer-screen.js";
   try { startScreen(document.getElementById("screen")); }
   catch (err) { document.getElementById("screen").innerHTML = `<p style="color:#fff;padding:24px">The big screen could not load (${err.message}). Reload the page to try again.</p>`; }
-  // keep the page's files on this computer, so it opens quickly next time on a slow network (see sw.js)
-  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/hammer/screen/sw.js", { scope: "/hammer/screen/" }).catch(() => {});
+  // an earlier version kept copies of its files on this computer: clear them away
+  if ("serviceWorker" in navigator) navigator.serviceWorker.getRegistrations().then((rs) => rs.forEach((r) => r.unregister())).catch(() => {});
 </script>
 </body>
 </html>
