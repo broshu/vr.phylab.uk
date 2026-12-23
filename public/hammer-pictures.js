@@ -13,7 +13,7 @@ import { F, v3, frameAt, readRecord, ballPath, releaseOf, followThrough, simulat
 import { connect } from "/hammer-net.js";
 
 const SAMPLES = 160, SIZES = [["3840 × 2160 (16:9)", 3840, 2160], ["1920 × 1080 (16:9)", 1920, 1080], ["3600 × 2400 (3:2)", 3600, 2400], ["3200 × 2400 (4:3)", 3200, 2400], ["3000 × 3000 (square)", 3000, 3000], ["2400 × 3200 (upright)", 2400, 3200]];
-const EXAMPLES = [["Let go at the right moment", { letGo: 0 }], ["Let go too early", { letGo: 0.42 }], ["Let go too late", { letGo: -0.62 }], ["Into the net", { letGo: 1.15 }]];
+const EXAMPLES = [["Let go at the right moment", { letGo: 0 }], ["Let go too early", { letGo: 0.42 }], ["Let go too late", { letGo: -0.62 }]];
 const LAYERS = [["path", "Path of the ball", true], ["ghosts", "Hammer at equal times", false], ["dots", "Dots at equal times", false], ["ground", "Path seen on the ground", false], ["circle", "Circle of the last turn", false], ["arrow", "Velocity at the release", false], ["flag", "Flag at the landing", true], ["thrower", "Athlete", true], ["net", "Net", true], ["cage", "Masts of the net", true], ["crowd", "People in the stands", true]];
 
 // ---------- lines as wide as asked for on the picture, whatever the distance ----------
