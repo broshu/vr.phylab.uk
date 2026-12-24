@@ -2,7 +2,7 @@
 //
 // The student stands in the throwing circle of a real-size stadium. The hammer lies on the ground beside them.
 // One trigger does everything: reach down to the handle and press the trigger to pick the hammer up; keep holding it
-// to keep hold of the hammer; swing the controller round in a small circle (standing still, not turning on the spot)
+// to keep hold of the hammer; swing the controller round and turn with it, as hammer throwers do
 // and the ball goes round in a big circle on its wire; let go of the trigger to throw. The ball flies off along the
 // tangent and lands; the distance is measured as in a real competition.
 // Everything the headset sees is sent live to the big screen (/hammer/screen/), which draws it from above.
@@ -222,7 +222,7 @@ export function startHammer(root, { rec } = {}) {
   }
   supported.then(async (ok) => {
     note.innerHTML = ok
-      ? `<p><b>Put the headset on, then start.</b> Stand with space round you, put the controller's strap on your wrist, and swing only your arm: do not turn round on the spot.</p><button type="button" class="btn v3-enter">Start VR</button>`
+      ? `<p><b>Put the headset on, then start.</b> Stand with space round you, put the controller's strap on your wrist, swing the hammer round, turn with it, and let go.</p><button type="button" class="btn v3-enter">Start VR</button>`
       : `<p><b>This browser cannot open VR.</b> Open vr.phylab.uk/hammer/ in the browser of a VR headset (for example Meta Quest). Below is a preview you can turn with the mouse.</p>`;
     note.hidden = false;
     const b = note.querySelector(".v3-enter");

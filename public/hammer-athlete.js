@@ -4,7 +4,9 @@
 // github.com/BoQsc/Godot-Male-Base-Mesh and kept as /hammer/models/athlete.glb. It is a simple mesh with a skeleton and
 // no colours, so here it is made smooth (each triangle divided into 16, Loop's way, with its bones' weights), and
 // dressed by the shader from where each point lies on the body: vest, shorts, socks, shoes, hair, a throwing glove.
-// What moves it: the head is where the headset is and turns with it; the feet stay on the ground under it; the hips
+// What moves it: the head is where the headset is and turns with it; the feet are under it, still while the thrower
+// stands, and stepping round, one foot at a time, while the thrower turns with the hammer (nothing tracks the feet: their
+// steps are worked out from the headset's turning); the hips
 // lean away from the ball, as a thrower's do; the chest turns towards the hands; both arms reach for the handle.
 import * as THREE from "/vendor/three/three.min.js";
 
@@ -173,14 +175,14 @@ export function makeModelAthlete(scene, opts = {}) {
     // the body stands under the head and faces the way the head faces
     const f = V().set(-Math.sin(yaw), 0, -Math.cos(yaw)), left = V().set(f.z, 0, -f.x);
     const mid = V().set(e[0], 0, e[2]).addScaledVector(f, -0.09 - headAt.z);
-    // turning: round on the left foot; the right one stays on the ground while the hammer is low, then swings round the
-    // left leg and comes down again. Its place lags and leads the chest, and the hips are half way between them.
-    const tr = turning && turning.on > 0 ? turning.on : 0, az = yaw - Math.PI, twist = tr * -0.80 * Math.sin(az + 0.25), air = tr && turning.held ? tr * 0.17 * Math.pow(Math.max(0, -Math.cos(az - 0.15)), 0.8) : 0;
+    // turning: round on the left foot (the right one if it goes clockwise); the other stays on the ground while the hammer is low, then swings round the
+    // first leg and comes down again. Its place lags and leads the chest, and the hips are half way between them.
+    const tr = turning && turning.on > 0 ? turning.on : 0, az = yaw - Math.PI, dr = turning && turning.dir < 0 ? -1 : 1, twist = dr * tr * -0.80 * Math.sin(dr * az + 0.25), air = tr && turning.held ? tr * 0.17 * Math.pow(Math.max(0, -Math.cos(dr * az - 0.15)), 0.8) : 0;
     if (turning && b && h) mid.addScaledVector(V().set(b[0] - h[0], 0, b[2] - h[2]).normalize(), 0.17 * tr);      // the head is back from the pull, the feet are not
     const hipYaw = yaw + twist * 0.5, stepLeft = V().set(-Math.cos(yaw + twist), 0, Math.sin(yaw + twist)), stepFwd = V().set(-Math.sin(yaw + twist), 0, -Math.cos(yaw + twist));
     body.position.copy(mid); body.rotation.set(0, hipYaw + Math.PI, 0); group.updateMatrixWorld(true);
     const feet = [["L", 1], ["R", -1]].map(([S, k]) => ({ S, k, at: V().copy(mid).addScaledVector(left, k * (0.13 + 0.11 * w)).addScaledVector(f, k * 0.03).setY(ankle - 0.012), f, left }));
-    if (tr) { const r = feet[1], l = feet[0]; r.at.copy(l.at).addScaledVector(stepLeft, -(0.13 + 0.11 * w) * 2 * (1 - 1.6 * air)).setY(ankle - 0.012 + air); r.f = stepFwd; r.left = stepLeft; r.air = air; }
+    if (tr) { const r = feet[dr > 0 ? 1 : 0], l = feet[dr > 0 ? 0 : 1]; r.at.copy(l.at).addScaledVector(stepLeft, -dr * (0.13 + 0.11 * w) * 2 * (1 - 1.6 * air)).setY(ankle - 0.012 + air); r.f = stepFwd; r.left = stepLeft; r.air = air; }
     // the hips: a little lower with the knees bent, and away from the ball, against its pull
     const pull = V(); if (b && h) { pull.set(b[0] - h[0], 0, b[2] - h[2]); pull.multiplyScalar(1 / Math.max(1, pull.length())); }
     const drop = 0.012 + 0.063 * w, hip = V().copy(pull).multiplyScalar(-0.10 + 0.04 * tr); hip.y = -drop - 0.05 * tr * w;

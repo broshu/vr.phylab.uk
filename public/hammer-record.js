@@ -55,11 +55,21 @@ export function releaseOf(track, v = null) {
   return { t: a[0], i: r, p: v3(a, F.b), v: v || [(b[5] - a[5]) / dt, (b[6] - a[6]) / dt + (P.G * dt) / 2, (b[7] - a[7]) / dt] };
 }
 
-/** For a thrower who turns: { held, on } at the frame f (on: 0 while the feet are still, 1 once the turns have begun), or null. */
+/**
+ * Whether the thrower is turning with the hammer at the frame f, for the footwork: { held: until the release, on: 0 feet
+ * still … 1 turning, dir: 1 anticlockwise (seen from above), -1 clockwise }. For a real throw this comes from the
+ * headset: how fast it goes round, over 0.4 s. The page's own thrower starts and stops its turns exactly.
+ */
 export function turningAt(track, f) {
-  if (!track.turns) return null;
-  if (track.x0 === undefined || track.seen !== track.length) { const i = track.findIndex((q) => Math.abs(Math.atan2(Math.sin(q[F.y] - Math.PI), Math.cos(q[F.y] - Math.PI))) > 0.03); track.x0 = i < 0 ? Infinity : track[i][0]; track.seen = track.length; }
-  return { held: f[F.st] !== 1, on: ease((f[0] - track.x0) / 0.12) };
+  const c = track.yaws || (track.yaws = []);           // the headset's direction, counted on past a full turn
+  for (let i = c.length; i < track.length; i++) { const y = track[i][F.y]; c.push(i ? c[i - 1] + Math.atan2(Math.sin(y - track[i - 1][F.y]), Math.cos(y - track[i - 1][F.y])) : y); }
+  const held = f[F.st] !== 1, near = (t) => { let lo = 0, hi = track.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (track[m][0] < t) lo = m + 1; else hi = m; } return lo; };
+  if (track.turns) {
+    if (track.x0 === undefined || track.seen !== track.length) { const i = c.findIndex((y) => Math.abs(y - c[0]) > 0.03); track.x0 = i < 0 ? Infinity : track[i][0]; track.seen = track.length; }
+    return { held, on: ease((f[0] - track.x0) / 0.12), dir: 1 };
+  }
+  const i = near(f[0] - 0.2), j = near(f[0] + 0.2), w = j > i ? (c[j] - c[i]) / (track[j][0] - track[i][0]) : 0;
+  return { held, on: ease((Math.abs(w) - 1.2) / 1.6), dir: w < 0 ? -1 : 1 };
 }
 
 const ease = (x) => { const u = Math.max(0, Math.min(1, x)); return u * u * (3 - 2 * u); };
@@ -67,10 +77,10 @@ const ease = (x) => { const u = Math.max(0, Math.min(1, x)); return u * u * (3 -
  *  A thrower who turns goes on turning, the arms flung up over the head. */
 export function followThrough(track, rel, t) {
   const s = rel ? t - rel.t : 9; if (s > 1.7 || s < 0) return null;
-  const q = track[rel.i - 1], h = v3(q, F.h), k = 1 - ease((s - (track.turns ? 0.55 : 0.3)) / (track.turns ? 1.1 : 1.3));
-  if (!track.turns) { const L = Math.hypot(...rel.v) || 1, g = 0.16 * ease(s / 0.25); return { h: h.map((x, i) => x + (rel.v[i] / L) * g), k }; }
-  const f = frameAt(track, t), a = f[F.y] - q[F.y], c = Math.cos(a), d = Math.sin(a), x = h[0] - q[F.e], z = h[2] - q[F.e + 2], up = ease(s / 0.32), n = 1 - 0.45 * up;
-  return { h: [f[F.e] + n * (x * c + z * d), h[1] + (2.12 - h[1]) * up, f[F.e + 2] + n * (z * c - x * d)], k };
+  const q = track[rel.i - 1], h = v3(q, F.h), turned = turningAt(track, q).on > 0.5, k = 1 - ease((s - (turned ? 0.55 : 0.3)) / (turned ? 1.1 : 1.3));
+  if (!turned) { const L = Math.hypot(...rel.v) || 1, g = 0.16 * ease(s / 0.25); return { h: h.map((x, i) => x + (rel.v[i] / L) * g), k }; }
+  const f = frameAt(track, t), a = f[F.y] - q[F.y], c = Math.cos(a), d = Math.sin(a), x = h[0] - q[F.e], z = h[2] - q[F.e + 2], top = Math.max(h[1], q[F.e + 1] + 0.52), up = ease(s / 0.32), n = 1 - 0.45 * up;
+  return { h: [f[F.e] + n * (x * c + z * d), h[1] + (top - h[1]) * up, f[F.e + 2] + n * (z * c - x * d)], k };
 }
 
 /**
