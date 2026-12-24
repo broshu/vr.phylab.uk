@@ -13,7 +13,7 @@
 import * as THREE from "/vendor/three/three.min.js";
 import * as P from "/hammer-physics.js";
 import { buildStadium, makeHammer, setLight } from "/hammer-scene.js";
-import { F, v3, frameAt, releaseIndex, readRecord, ballPath, releaseOf, followThrough } from "/hammer-record.js";
+import { F, v3, frameAt, releaseIndex, readRecord, ballPath, releaseOf, followThrough, turningAt } from "/hammer-record.js";
 import { connect } from "/hammer-net.js";
 
 const SPIN = "rgba(255,255,255,0.92)", FLY = "#ffd24a", FLY_SOFT = "rgba(255,210,74,0.55)", BAD = "#ff8c82", INK = "#ffffff";
@@ -209,6 +209,7 @@ export function startScreen(root) {
     pose = m;
     const busy = m.s === "held" || m.s === "flying";
     if (m.s === "held" && lastState !== "held") { live = []; liveT0 = performance.now() / 1000; liveRel = null; liveStory = { phase: "side", k: 0, t: 0 }; if (mode === "live") goHome(); }
+    if (busy) live.turns = !!m.r;
     if (busy && m.h && m.b) live.push([performance.now() / 1000 - liveT0, m.s === "held" ? 0 : 1, ...m.h, ...m.b, ...(m.e || HEAD), m.y || 0, m.q || 0, ...(Array.isArray(m.m) ? m.m : [])]);
     if (live.length > 4000) live.shift();
     lastState = m.s;
@@ -228,7 +229,7 @@ export function startScreen(root) {
       else if (m.t === "pose") { if (!headset) { headset = true; status("online"); drawList(); } onPose(m); }
       else if (m.t === "release" && Array.isArray(m.v)) liveRel = m.v;
       else if (m.t === "throw") { if (m.inSector) stadium.cheer(Math.min(1, 0.35 + m.distance / 60)); throws = throws.filter((x) => x.at !== m.at).concat(m).slice(-500); drawList(); }
-      else if (m.t === "track") { const th = throws.find((x) => x.at === m.at); tracks.set(m.at, readRecord(m.track || [], th && th.fmt)); if (mode === "replay" && sel === m.at) startReplay(m.at); }
+      else if (m.t === "track") { const th = throws.find((x) => x.at === m.at); tracks.set(m.at, readRecord(m.track || [], th && th.fmt, th && th.turns)); if (mode === "replay" && sel === m.at) startReplay(m.at); }
     },
   });
   function status(s) {
@@ -270,7 +271,8 @@ export function startScreen(root) {
     const flying = f[F.st] === 1, e = v3(f, F.e), h = v3(f, F.h), b = v3(f, F.b);
     athlete.group.visible = hammer.group.visible = true;
     const ft = flying ? followThrough(track, releaseOf(track), f[0]) : null;
-    if (ft) athlete.update(e, f[F.y], ft.h, null, ft.k); else athlete.update(e, f[F.y], flying ? null : h, b);
+    const tn = turningAt(track, f);
+    if (ft) athlete.update(e, f[F.y], ft.h, null, ft.k, tn); else athlete.update(e, f[F.y], flying ? null : h, b, 1, tn);
     if (!flying) hammer.update(h, b);
     else {
       // in the air the handle trails behind the ball on its wire

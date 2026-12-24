@@ -13,7 +13,7 @@ import { sessionGranted } from "/xr-nav.js";
 import * as P from "/hammer-physics.js";
 import { buildStadium, makeHammer, makeFlag, setLight, shared } from "/hammer-scene.js";
 import { makeSound } from "/hammer-sound.js";
-import { makeThrower } from "/hammer-record.js";
+import { makeThrower, atTheBack } from "/hammer-record.js";
 import { connect, pack } from "/hammer-net.js";
 const { OrbitControls } = THREE;
 
@@ -116,7 +116,7 @@ export function startHammer(root, { rec } = {}) {
     trackAt = -1; recordFrame(performance.now() / 1000);   // the landing, as the last frame of the record
     const out = { t: "throw", id: throwId, p: pack(release.p), v: pack(release.v), path: lastPath(), land: pack([hit.p[0], hit.p[2]]),
       distance: +m.distance.toFixed(2), inSector: m.inSector, net: !!s.net, speed: +speed.toFixed(2), fmt: 2, track };
-    if (demo) out.demo = true;                         // thrown by the page itself, not by a person
+    if (demo) out.demo = out.turns = true;                         // thrown by the page itself, not by a person
     demo = null;
     sound.thud(Math.hypot(hit.p[0], hit.p[2]));
     const joy = m.inSector ? Math.min(1, 0.35 + m.distance / 60) : 0;
@@ -142,6 +142,7 @@ export function startHammer(root, { rec } = {}) {
     else poseDue = 0;
     const hp = st === "held" ? hammerHand : s.handle;
     const m = { t: "pose", s: st, h: pack(hp), b: pack(s.p), e: pack(headAt()), y: r2(yaw), q: r2(pitch) };
+    if (demo) m.r = 1;                                 // the page's own thrower, who turns with the hammer
     if (st === "held" && poseMid.length > 3) m.m = poseMid.slice(0, -3).map(r2);   // the ball between this frame and the last one sent
     poseMid = [];
     link.send(m);
@@ -199,7 +200,8 @@ export function startHammer(root, { rec } = {}) {
   let demo = null;
   root.querySelector(".v3-demo").addEventListener("click", () => {
     if (st !== "rest" || renderer.xr.isPresenting) return;
-    demo = makeThrower({ until: 3.8 + Math.random() * 1.6, letGo: (Math.random() - 0.5) * 0.4, lift: 0.28 + Math.random() * 0.1, start: s.handle.slice() });
+    atTheBack(s);                                       // it starts from the back of the circle
+    demo = makeThrower({ letGo: (Math.random() - 0.5) * 0.36, speed: 21 + Math.random() * 4 });
     hammerHand = s.handle.slice();
     grab(hammerHand, "demo");
   });
@@ -284,9 +286,9 @@ export function startHammer(root, { rec } = {}) {
 
     // the hammer
     if (st === "held") {
-      const hand = demo ? demo.hand(s, dt) : handOf(holder);
+      const hand = demo ? demo.step(s, dt) : handOf(holder);
       const mid = [];
-      const pull = P.stepSwing(s, handPrev, hand, dt, 12, mid);
+      const pull = demo ? 0 : P.stepSwing(s, handPrev, hand, dt, 12, mid);
       poseMid.push(...mid); trackMid.push(...mid);
       handPrev = hand; hammerHand = hand;
       path.push([s.p[0], s.p[1], s.p[2], now]);
@@ -294,9 +296,9 @@ export function startHammer(root, { rec } = {}) {
       const gp = holder && holder.userData && holder.userData.source && holder.userData.source.gamepad;
       const act = gp && gp.hapticActuators && gp.hapticActuators[0];
       if (act && act.pulse) act.pulse(Math.min(1, pull / 2500), 30);
-      if (demo && demo.done(s, dt)) { recordFrame(now); letGo(); }
+      if (demo && demo.done(s)) { recordFrame(now); letGo(); }
     } else if (st === "flying") {
-      flightT += dt;
+      flightT += dt; if (demo) demo.after(dt);
       const hit = P.stepFlight(s, dt);
       addTrail(s.p);
       if (hit && hit.kind === "net") { sound.net(); sound.cheer(0.15); }

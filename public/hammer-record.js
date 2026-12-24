@@ -9,8 +9,9 @@ import * as P from "/hammer-physics.js";
 export const F = { t: 0, st: 1, h: 2, b: 5, e: 8, y: 11, p: 12 };
 export const v3 = (f, i) => [f[i], f[i + 1], f[i + 2]];
 /** Records made before 23 Dec 2026 have no head pitch: give them one, so every record reads the same. */
-export function readRecord(track, fmt) {
-  return fmt === 2 ? track : track.map((q) => [...q.slice(0, 12), -0.12, ...q.slice(12)]);
+export function readRecord(track, fmt, turns = false) {
+  const o = fmt === 2 ? track : track.map((q) => [...q.slice(0, 12), -0.12, ...q.slice(12)]);
+  o.turns = !!turns; return o;                 // turns: thrown by the page's own thrower, who turns with the hammer
 }
 /** The record at time t (between frames, in between). */
 export function frameAt(track, t) {
@@ -54,46 +55,100 @@ export function releaseOf(track, v = null) {
   return { t: a[0], i: r, p: v3(a, F.b), v: v || [(b[5] - a[5]) / dt, (b[6] - a[6]) / dt + (P.G * dt) / 2, (b[7] - a[7]) / dt] };
 }
 
-/** The arms after the release: they follow the hammer, then come down. { h: where the hands reach, k: how much (1 → 0) } or null. */
+/** For a thrower who turns: { held, on } at the frame f (on: 0 while the feet are still, 1 once the turns have begun), or null. */
+export function turningAt(track, f) {
+  if (!track.turns) return null;
+  if (track.x0 === undefined || track.seen !== track.length) { const i = track.findIndex((q) => Math.abs(Math.atan2(Math.sin(q[F.y] - Math.PI), Math.cos(q[F.y] - Math.PI))) > 0.03); track.x0 = i < 0 ? Infinity : track[i][0]; track.seen = track.length; }
+  return { held: f[F.st] !== 1, on: ease((f[0] - track.x0) / 0.12) };
+}
+
+const ease = (x) => { const u = Math.max(0, Math.min(1, x)); return u * u * (3 - 2 * u); };
+/** The arms after the release: they follow the hammer, then come down. { h: where the hands reach, k: how much (1 → 0) } or null.
+ *  A thrower who turns goes on turning, the arms flung up over the head. */
 export function followThrough(track, rel, t) {
   const s = rel ? t - rel.t : 9; if (s > 1.7 || s < 0) return null;
-  const q = track[rel.i - 1], ease = (x) => { const u = Math.max(0, Math.min(1, x)); return u * u * (3 - 2 * u); }, L = Math.hypot(...rel.v) || 1, g = 0.16 * ease(s / 0.25);
-  return { h: v3(q, F.h).map((x, i) => x + (rel.v[i] / L) * g), k: 1 - ease((s - 0.3) / 1.3) };
+  const q = track[rel.i - 1], h = v3(q, F.h), k = 1 - ease((s - (track.turns ? 0.55 : 0.3)) / (track.turns ? 1.1 : 1.3));
+  if (!track.turns) { const L = Math.hypot(...rel.v) || 1, g = 0.16 * ease(s / 0.25); return { h: h.map((x, i) => x + (rel.v[i] / L) * g), k }; }
+  const f = frameAt(track, t), a = f[F.y] - q[F.y], c = Math.cos(a), d = Math.sin(a), x = h[0] - q[F.e], z = h[2] - q[F.e + 2], up = ease(s / 0.32), n = 1 - 0.45 * up;
+  return { h: [f[F.e] + n * (x * c + z * d), h[1] + (2.12 - h[1]) * up, f[F.e + 2] + n * (z * c - x * d)], k };
 }
 
 /**
- * A thrower who swings and throws by itself, standing with the back to the field as throwers do: the hands go low in
- * front and high over the head behind, always a little ahead of the ball. letGo: the direction (radians, seen from
- * above, 0: the middle of the sector) in which the ball is let go.
+ * A thrower who throws by itself, as competitors do (after the 2004 Olympic final on film): it stands at the back of
+ * the circle with its back to the field, swings the hammer twice round its head with the feet still, then turns three
+ * times with it, going round on the left foot and moving across the circle with each turn. The hammer is low behind the
+ * circle and high over the field. It is let go as it comes up at the side (about 90° from the back), so at the release
+ * the thrower stands side-on, the left shoulder to the field, leaning back against the pull; the turn then carries the
+ * body on to face the field, the arms up.
+ *
+ * The ball is given its path: a tilted circle, faster and faster, whose centre moves across the circle. The hands are
+ * then where Newton's second law puts them: the wire's pull and the ball's weight together must give the ball its
+ * acceleration a, so the wire lies along a − g, and the hands are a wire's length along it from the ball.
+ * Angles: how far something has gone round, seen from above, anticlockwise from the back of the circle (+z) by +x.
+ * letGo: the direction (radians, 0: the middle of the sector, + to the right) in which the ball is let go.
  */
-export function makeThrower({ until = 4.2, letGo = 0, rate = 1.75, height = 1.42, lift = 0.36, r = 0.34, start = [0.45, 0.02, -0.2] } = {}) {
-  const o = { t: 0, ph: null };
-  return {
-    head: [0, 1.65, 0], yaw: Math.PI, pitch: -0.1,
-    hand(s, dt) {
-      o.t += dt;
-      const ball = Math.atan2(s.p[2], s.p[0]); if (o.ph === null) o.ph = Math.atan2(start[2], start[0]);
-      let d = ball - 1.15 - o.ph; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
-      const most = 2 * Math.PI * rate * Math.min(1, 0.35 + o.t / 3) * dt; o.ph += Math.max(-most, Math.min(most, d));
-      const k = Math.min(1, o.t / 0.7), u = k * k * (3 - 2 * k), z = Math.sin(o.ph);
-      return [r * Math.cos(o.ph) * u + start[0] * (1 - u), start[1] + (height - lift * z - start[1]) * u, (0.06 + r * z) * u + start[2] * (1 - u)];
-    },
-    done(s, dt = 1 / 90) {
-      if (o.t < until) return false; if (o.t > until + 3) return true;
-      const sp = Math.hypot(s.v[0], s.v[2]), a = Math.atan2(Math.sin(P.azimuth(s.v[0], s.v[2]) - letGo), Math.cos(P.azimuth(s.v[0], s.v[2]) - letGo));
-      return sp > 5 && Math.abs(a) < 6 * dt * 1.2;
-    },
+const FOOT = 0.24;                                   // from the middle of the body to the left foot
+const BACK = 0.6, FRONT = -0.6;                      // where the left foot starts and ends (z)
+const mixA = (a, b, k) => a + (b - a) * k;
+export function makeThrower({ letGo = 0, turns = 3, winds = 2, speed = 24.5 } = {}) {
+  const TAU = 2 * Math.PI, S0 = Math.atan2(1.565, 0.243), X0 = TAU * winds;      // S: the ball's angle all told; the turns begin at X0
+  const wrap = (d) => Math.atan2(Math.sin(d), Math.cos(d)), dir = (a) => [Math.sin(a), Math.cos(a)];
+  const REST = 0.55, rest = [1.565, P.BALL_R, 0.243 + BACK], RT = 1.76;
+  const o = { t: 0, S: S0, az: 0, c: [0, BACK], hist: [], after: null, hs: 0 };
+  /** How fast the ball goes round (rad/s) at the angle S. */
+  const W = (S) => { const q = ease((S - S0) / 3.4), x = Math.max(0, (S - X0) / (TAU * turns + Math.PI / 2)); return 1.5 + 4.9 * q + (speed / RT - 6.4) * Math.pow(Math.min(1.1, x), 0.8) * ease(x * 6); };
+  /** Where the ball is at the angle S. */
+  const ball = (S) => {
+    const x = S - X0, w = ease((x + 1.2) / 3.2), k = ease((S - S0) / 2.6), n = Math.max(0, x / (TAU * turns));
+    const R = mixA(1.50, RT, w), tilt = mixA(0.78, mixA(0.50, 0.685, Math.min(1, n)), w), y0 = mixA(1.60, 1.42, w), cz = mixA(BACK, FRONT, Math.min(1, ease(n * 0.96 + 0.02)));
+    const q = [mixA(-0, FOOT, w) + R * Math.sin(S), y0 - R * Math.sin(tilt) * Math.cos(S), cz + R * Math.cos(tilt) * Math.cos(S)];
+    return q.map((v, i) => mixA(rest[i], v, k));
   };
+  const T = { head: [0, 1.65, BACK], yaw: Math.PI, pitch: -0.1, turns: true, step, done, after };
+  /** The body round the left foot, which goes forward in the middle of each turn; the head back from the pull. */
+  function stand(x, lean, pull) {
+    const n = Math.max(0, Math.min(turns, x / TAU)), whole = Math.floor(n), z = mixA(BACK, FRONT, (whole + ease((n - whole - 0.22) / 0.42)) / turns), f = dir(o.az), left = [f[1], -f[0]];
+    o.c = [FOOT - left[0] * FOOT, z + left[1] * -FOOT];
+    T.head = [o.c[0] - pull[0] * lean, 1.65 - 0.4 * lean, o.c[1] - pull[1] * lean]; T.yaw = wrap(Math.PI + o.az);
+  }
+  /** The next dt seconds: moves the hammer s, returns where the hands are. */
+  function step(s, dt) {
+    o.t += dt;
+    const go = (S, h) => { const n = 4; for (let i = 0; i < n; i++) { const k = W(S + (W(S) * h) / n / 2); S += (k * h) / n; } return S; };
+    if (o.t > REST) o.S = go(o.S, dt);
+    const h = 0.004, p = ball(o.S), p1 = ball(go(o.S, h)), p0 = ball(go(o.S, -h)), moving = o.t > REST ? 1 : 0;
+    s.p = p; s.v = p.map((_, i) => (moving * (p1[i] - p0[i])) / (2 * h));
+    const a = p.map((_, i) => (moving * (p1[i] - 2 * p[i] + p0[i])) / (h * h)); a[1] += P.G;
+    // lifting it off the ground: from the handle lying there to where the pull has to be
+    const La = Math.hypot(...a), u = a.map((v) => v / La), k = ease((o.t - REST - 0.1) / 1.0), up = ease(o.t / REST), lie = [-1.11, 0.02 + 1.05 * up, -0.44 + 0.35 * up], d = lie.map((v, i) => v / Math.hypot(...lie) * (1 - k) + u[i] * k), Ld = Math.hypot(...d);
+    const hand = p.map((v, i) => v + (d[i] / Ld) * P.WIRE);
+    // the chest keeps to the hands, the legs a little ahead of the hammer; in the swings the feet and hips stay
+    const c0 = o.c, ha = Math.atan2(hand[0] - mixA(0, FOOT, ease((o.S - X0 + 1.2) / 3.2)), hand[2] - c0[1]), x = o.S - X0, g = 1.3;
+    o.az = x <= 0 ? 0 : x < g ? (x * x) / (2 * g) : x - g / 2 + (g / 2 + 0.30) * ease((x - g) / 4.5);
+    const w = ease(x / 2.5), pl = Math.hypot(d[0], d[2]) || 1; stand(x, 0.17 * w, [-d[0] / pl, -d[2] / pl]);
+    return hand;
+  }
+  function done(s) { return o.S > X0 + TAU * turns + 0.3 && wrap(P.azimuth(s.v[0], s.v[2]) - letGo) < 0.0; }
+  /** After the release: the turn goes on, slower and slower, past the field. */
+  function after(dt) {
+    if (!o.after) o.after = { t: 0, az: o.az, e: T.head.slice(), c: o.c.slice() };
+    const q = o.after; q.t += dt; o.az = q.az + 2.3 * (1 - Math.exp(-q.t * 4.2)); stand(TAU * turns, 0, [0, 0]);
+    const k = 1 - ease(q.t / 0.45), e = q.e;
+    T.head = [T.head[0] + (e[0] - q.c[0]) * k, 1.65 - (1.65 - e[1]) * k, T.head[2] + (e[2] - q.c[1]) * k]; T.pitch = -0.1 + 0.4 * ease(q.t / 0.4) * (1 - ease((q.t - 1.5) / 1.5));
+  }
+  return T;
 }
+/** Put the hammer lying at the circle's middle where the thrower at the back picks it up. */
+export function atTheBack(s) { s.p[2] += BACK; s.handle[2] += BACK; return s; }
 /** A whole throw by that thrower, worked out at once: the same summary and record as a real one. */
 export function simulateThrow(o = {}) {
-  const T = makeThrower(o), s = P.restingHammer(), dt = 1 / 90, track = [], r3 = (x) => Math.round(x * 1000) / 1000;
+  const T = makeThrower(o), s = atTheBack(P.restingHammer()), dt = 1 / 90, track = [], r3 = (x) => Math.round(x * 1000) / 1000;
   let h0 = s.handle.slice(), t = 0;
-  const put = (st, h, mid = []) => track.push([r3(t), st, ...h.map(r3), ...s.p.map(r3), ...T.head, T.yaw, T.pitch, ...mid.map(r3)]);
+  const put = (st, h, mid = []) => track.push([r3(t), st, ...h.map(r3), ...s.p.map(r3), ...T.head.map(r3), r3(T.yaw), r3(T.pitch), ...mid.map(r3)]);
   put(0, h0);
-  for (;;) { const h = T.hand(s, dt), mid = []; P.stepSwing(s, h0, h, dt, 12, mid); h0 = h; t += dt; put(0, h, mid.slice(0, -3)); if (T.done(s, dt)) break; }
+  for (;;) { h0 = T.step(s, dt); t += dt; put(0, h0); if (T.done(s)) break; }
   const p = s.p.slice(), v = s.v.slice(); let hit = null; s.net = false;
-  for (let i = 0; i < 4000 && !(hit && hit.kind === "ground"); i++) { hit = P.stepFlight(s, dt); t += dt; put(1, s.p); }
+  for (let i = 0; i < 4000 && !(hit && hit.kind === "ground"); i++) { hit = P.stepFlight(s, dt); T.after(dt); t += dt; put(1, s.p); }
   const m = P.measure(s.p, s.net);
-  return { fmt: 2, p, v, land: [s.p[0], s.p[2]], distance: +m.distance.toFixed(2), inSector: m.inSector, net: !!s.net, speed: +Math.hypot(...v).toFixed(2), frames: track.length, track };
+  return { fmt: 2, turns: true, p, v, land: [s.p[0], s.p[2]], distance: +m.distance.toFixed(2), inSector: m.inSector, net: !!s.net, speed: +Math.hypot(...v).toFixed(2), frames: track.length, track };
 }

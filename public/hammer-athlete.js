@@ -166,34 +166,40 @@ export function makeModelAthlete(scene, opts = {}) {
   group.updateMatrixWorld(true);
   const headAt = wp(bones.spine005);      // where the neck is, standing straight, from the middle of the feet
   const toLocal = V(), arms = ['forearmL', 'handL', 'forearmR', 'handR'].map((n) => [bones[n], bones[n].position.clone()]);
-  function update(e, yaw, h, b = null, w = 1) { let bend = 0; for (let i = 0; i < 4; i++) { const miss = pose(e, yaw, h, b, bend, w); if (miss < 0.01 || bend > 0.55) break; bend += miss * 1.6; } }
-  function pose(e, yaw, h, b, bend, w) {     // w: how much the hands are on h (less than 1: on the way down after the throw)
+  function update(e, yaw, h, b = null, w = 1, turning = null) { let bend = 0; for (let i = 0; i < 4; i++) { const miss = pose(e, yaw, h, b, bend, w, turning); if (miss < 0.01 || bend > 0.55) break; bend += miss * 1.6; } }
+  function pose(e, yaw, h, b, bend, w, turning) {     // turning: for a thrower who turns with the hammer: { held: true until the release, on: 0 standing … 1 turning }; w: how much the hands are on h (less than 1: on the way down after the throw)
     if (!h) w = 0;
     mesh.skeleton.bones.forEach((x, i) => x.quaternion.copy(rest[i])); root.position.copy(rootAt); for (const [x, p] of arms) x.position.copy(p);
     // the body stands under the head and faces the way the head faces
     const f = V().set(-Math.sin(yaw), 0, -Math.cos(yaw)), left = V().set(f.z, 0, -f.x);
     const mid = V().set(e[0], 0, e[2]).addScaledVector(f, -0.09 - headAt.z);
-    body.position.copy(mid); body.rotation.set(0, yaw + Math.PI, 0); group.updateMatrixWorld(true);
-    const feet = [["L", 1], ["R", -1]].map(([S, k]) => ({ S, k, at: V().copy(mid).addScaledVector(left, k * (0.13 + 0.11 * w)).addScaledVector(f, k * 0.03).setY(ankle - 0.012) }));
+    // turning: round on the left foot; the right one stays on the ground while the hammer is low, then swings round the
+    // left leg and comes down again. Its place lags and leads the chest, and the hips are half way between them.
+    const tr = turning && turning.on > 0 ? turning.on : 0, az = yaw - Math.PI, twist = tr * -0.80 * Math.sin(az + 0.25), air = tr && turning.held ? tr * 0.17 * Math.pow(Math.max(0, -Math.cos(az - 0.15)), 0.8) : 0;
+    if (turning && b && h) mid.addScaledVector(V().set(b[0] - h[0], 0, b[2] - h[2]).normalize(), 0.17 * tr);      // the head is back from the pull, the feet are not
+    const hipYaw = yaw + twist * 0.5, stepLeft = V().set(-Math.cos(yaw + twist), 0, Math.sin(yaw + twist)), stepFwd = V().set(-Math.sin(yaw + twist), 0, -Math.cos(yaw + twist));
+    body.position.copy(mid); body.rotation.set(0, hipYaw + Math.PI, 0); group.updateMatrixWorld(true);
+    const feet = [["L", 1], ["R", -1]].map(([S, k]) => ({ S, k, at: V().copy(mid).addScaledVector(left, k * (0.13 + 0.11 * w)).addScaledVector(f, k * 0.03).setY(ankle - 0.012), f, left }));
+    if (tr) { const r = feet[1], l = feet[0]; r.at.copy(l.at).addScaledVector(stepLeft, -(0.13 + 0.11 * w) * 2 * (1 - 1.6 * air)).setY(ankle - 0.012 + air); r.f = stepFwd; r.left = stepLeft; r.air = air; }
     // the hips: a little lower with the knees bent, and away from the ball, against its pull
     const pull = V(); if (b && h) { pull.set(b[0] - h[0], 0, b[2] - h[2]); pull.multiplyScalar(1 / Math.max(1, pull.length())); }
-    const drop = 0.012 + 0.063 * w, hip = V().copy(pull).multiplyScalar(-0.10); hip.y = -drop;
+    const drop = 0.012 + 0.063 * w, hip = V().copy(pull).multiplyScalar(-0.10 + 0.04 * tr); hip.y = -drop - 0.05 * tr * w;
     root.parent.updateMatrixWorld(true); toLocal.copy(wp(root)).add(hip); root.position.copy(root.parent.worldToLocal(toLocal)); root.updateMatrixWorld(true);
     // the trunk leans back over the feet, so the head stays where the headset is, and turns to the hands
     let tw = 0;
     if (h) { const dx = h[0] - mid.x, dz = h[2] - mid.z, far = Math.hypot(dx, dz), side = (dx * left.x + dz * left.z), ahead = dx * f.x + dz * f.z; tw = Math.atan2(side, Math.max(0.12, ahead + 0.15)) * Math.min(1, far / 0.3); tw = w * Math.max(-0.75, Math.min(0.75, tw)); }
-    const lean = V().crossVectors(UP, V().copy(pull).multiplyScalar(0.16));
+    const lean = V().crossVectors(UP, V().copy(pull).multiplyScalar(0.16 - 0.34 * tr));
     const La = lean.length(); if (La > 1e-4) lean.divideScalar(La);
-    for (const n of ["spine001", "spine002", "spine003"]) { if (La > 1e-4) turn(bones[n], lean, La * 0.75); turn(bones[n], UP, tw / 3); }
+    for (const n of ["spine001", "spine002", "spine003"]) { if (La > 1e-4) turn(bones[n], lean, La * 0.75); turn(bones[n], UP, tw / 3 - (twist * 0.5) / 3); }
     if (h) turn(bones.spine002, left, h[1] < e[1] - 0.45 ? 0.10 * w : -0.05 * w);
     // arms too short to reach the handle: the trunk bends towards it
     if (bend) { const to = V().set(h[0] - mid.x, 0, h[2] - mid.z), ax = to.lengthSq() > 1e-4 ? V().crossVectors(UP, to.normalize()).normalize() : left; turn(bones.spine001, ax, bend * 0.6); turn(bones.spine003, ax, bend * 0.4); turn(bones.spine005, ax, -bend * 0.95); }
     // the head faces where the headset faced, whatever the chest does; looking up at raised hands a little
     turn(bones.spine005, UP, -tw * 0.8);
-    for (const { S, k, at } of feet) {
+    for (const { S, k, at, f, left, air = 0 } of feet) {
       reach(bones[`thigh${S}`], bones[`shin${S}`], bones[`foot${S}`], at, V().copy(f).addScaledVector(left, k * 0.25), L.th, L.sh);
       // the foot flat on the ground, toes a little out
-      const toe = wp(bones[`toe${S}`]).sub(wp(bones[`foot${S}`])), want = V().copy(f).addScaledVector(left, k * 0.28).normalize().multiplyScalar(Math.hypot(toe.x, toe.z) || 0.1); want.y = -(ankle - 0.035);
+      const toe = wp(bones[`toe${S}`]).sub(wp(bones[`foot${S}`])), want = V().copy(f).addScaledVector(left, k * 0.28).normalize().multiplyScalar(Math.hypot(toe.x, toe.z) || 0.1); want.y = -(ankle - 0.035) - air * 0.5;
       spin(bones[`foot${S}`], qa.setFromUnitVectors(toe.normalize(), want.normalize()));
     }
     let miss = 0;

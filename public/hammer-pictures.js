@@ -9,11 +9,11 @@
 import * as THREE from "/vendor/three/three.min.js";
 import * as P from "/hammer-physics.js";
 import { buildStadium, makeHammer, makeFlag, setLight, shared, SUN, texturesReady } from "/hammer-scene.js";
-import { F, v3, frameAt, readRecord, ballPath, releaseOf, followThrough, simulateThrow } from "/hammer-record.js";
+import { F, v3, frameAt, readRecord, ballPath, releaseOf, followThrough, turningAt, simulateThrow } from "/hammer-record.js";
 import { connect } from "/hammer-net.js";
 
 const SAMPLES = 160, SIZES = [["3840 × 2160 (16:9)", 3840, 2160], ["1920 × 1080 (16:9)", 1920, 1080], ["3600 × 2400 (3:2)", 3600, 2400], ["3200 × 2400 (4:3)", 3200, 2400], ["3000 × 3000 (square)", 3000, 3000], ["2400 × 3200 (upright)", 2400, 3200]];
-const EXAMPLES = [["Let go at the right moment", { letGo: 0 }], ["Let go too early", { letGo: 0.42 }], ["Let go too late", { letGo: -0.62 }]];
+const EXAMPLES = [["Let go at the right moment", { letGo: 0 }], ["Let go too early", { letGo: 0.45 }], ["Let go too late", { letGo: -0.45 }]];
 const LAYERS = [["path", "Path of the ball", true], ["ghosts", "Hammer at equal times", false], ["dots", "Dots at equal times", false], ["ground", "Path seen on the ground", false], ["circle", "Circle of the last turn", false], ["arrow", "Velocity at the release", false], ["flag", "Flag at the landing", true], ["thrower", "Athlete", true], ["net", "Net", true], ["cage", "Masts of the net", true], ["crowd", "People in the stands", true]];
 
 // ---------- lines as wide as asked for on the picture, whatever the distance ----------
@@ -85,7 +85,7 @@ export async function startPictures(root) {
   let th = null, track = [], rel = null, t = 0, playing = false, eyes = false, still = 0, busy = false, flag = null, size = SIZES[0];
   const touch = () => { still = 0; };
   function setThrow(x) {
-    th = x; track = readRecord(x.track, x.fmt); rel = releaseOf(track, x.v); if (flag) scene.remove(flag); flag = null;
+    th = x; track = readRecord(x.track, x.fmt, x.turns); rel = releaseOf(track, x.v); if (flag) scene.remove(flag); flag = null;
     if (x.land && Math.hypot(...x.land) > P.CAGE_R) { flag = makeFlag([x.land[0], 0, x.land[1]], x.inSector && !x.net ? `${Number(x.distance).toFixed(2)} m` : "Out", { far: false }); scene.add(flag); }
     t = rel ? rel.t : track[0][0]; playing = false; drawPlay(); build();
   }
@@ -100,7 +100,7 @@ export async function startPictures(root) {
   function build() {
     touch(); if (!track.length) return;
     const f = frameAt(track, t), flying = f[F.st] === 1;
-    athlete.group.visible = on.thrower; const ft = flying ? followThrough(track, rel, t) : null; if (ft) athlete.update(v3(f, F.e), f[F.y], ft.h, null, ft.k); else athlete.update(v3(f, F.e), f[F.y], flying ? null : v3(f, F.h), flying ? null : v3(f, F.b)); athlete.hideHead(eyes); putHammer(hammer, f, t);
+    athlete.group.visible = on.thrower; const ft = flying ? followThrough(track, rel, t) : null; const tn = turningAt(track, f); if (ft) athlete.update(v3(f, F.e), f[F.y], ft.h, null, ft.k, tn); else athlete.update(v3(f, F.e), f[F.y], flying ? null : v3(f, F.h), flying ? null : v3(f, F.b), 1, tn); athlete.hideHead(eyes); putHammer(hammer, f, t);
     if (flag) flag.visible = on.flag && t >= track[track.length - 1][0] - 1e-3; if (flag) hammer.group.visible = !flag.visible; else hammer.group.visible = true;
     const path = ballPath(track, t), spin = turnOf(path.spin), fly = path.fly, step = Number($(".pc-step").value), WHITE = 0xffffff, GOLD = 0xffb400;
     lines.clear();
